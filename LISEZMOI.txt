@@ -1,0 +1,190 @@
+╔═══════════════════════════════════════════════════════════════╗
+║                   IBK SCHOOL v1.0                             ║
+║           Application de Gestion Scolaire                      ║
+║     Groupe Scolaire Ibrahima Baba Kake - Guinée              ║
+╚═══════════════════════════════════════════════════════════════╝
+
+
+📚 DÉMARRAGE RAPIDE
+═══════════════════════════════════════════════════════════════
+
+1️⃣  OUVRIR L'APPLICATION
+   → Double-cliquez sur "START.html" (recommandé)
+   OU
+   → Double-cliquez sur "index.html" (direct)
+
+
+2️⃣  SE CONNECTER
+   Identifiant : admin
+   Mot de passe : admin123
+
+
+3️⃣  LIER LA BASE DE DONNÉES
+   → Cliquez sur le badge jaune "localStorage" en haut à droite
+   → Créez ou sélectionnez le fichier "database.txt"
+   → Vos données seront automatiquement sauvegardées
+
+
+═══════════════════════════════════════════════════════════════
+🔑 COMPTES DISPONIBLES
+═══════════════════════════════════════════════════════════════
+
+Super Administrateur
+  Identifiant : admin
+  Mot de passe : admin123
+  Accès : Tous les modules
+
+Directeur
+  Identifiant : directeur
+  Mot de passe : dir123
+  Accès : Modules principaux
+
+
+═══════════════════════════════════════════════════════════════
+📊 MODULES DISPONIBLES
+═══════════════════════════════════════════════════════════════
+
+1. Scolarité
+   • Gestion des élèves
+   • Gestion des classes
+   • Inscriptions et passages
+
+2. Pédagogie
+   • Matières et programmes
+   • Évaluations (contrôles, compositions)
+   • Saisie des notes
+
+3. Résultats
+   • Bulletins (format officiel IBK)
+   • Statistiques et graphiques
+   • Palmarès et classements
+
+4. Paramétrage
+   • Informations de l'école
+   • Années scolaires
+   • Catégories et types d'évaluation
+
+5. Administration
+   • Gestion des utilisateurs
+   • Rôles et permissions
+   • Journal d'activité
+   • Sauvegardes et exports
+
+
+═══════════════════════════════════════════════════════════════
+🧪 TESTER L'APPLICATION
+═══════════════════════════════════════════════════════════════
+
+Test du Bulletin IBK :
+1. Menu "Résultats" → "Bulletins"
+2. Sélectionner "Par classe"
+3. Choisir "8ème Année"
+4. Cliquer sur le bulletin de "Aïcha Diane"
+5. Utiliser Ctrl+P pour imprimer/voir le PDF
+
+
+═══════════════════════════════════════════════════════════════
+🔧 EN CAS DE PROBLÈME
+═══════════════════════════════════════════════════════════════
+
+Page blanche ou erreur ?
+→ Ouvrez "TEST-DIAGNOSTIC.html" pour vérifier l'installation
+
+La connexion ne fonctionne pas ?
+→ Vérifiez les identifiants (sensible à la casse)
+→ Ouvrez la Console (F12), tapez : localStorage.clear()
+→ Rechargez la page (F5)
+
+Les données ne sont pas sauvegardées ?
+→ Liez le fichier database.txt via le badge en haut
+→ OU utilisez Administration → Sauvegardes → Exporter
+
+Réinitialiser complètement :
+→ Ouvrez la Console (F12)
+→ Tapez : localStorage.clear()
+→ Tapez : sessionStorage.clear()
+→ Rechargez la page (F5)
+
+
+═══════════════════════════════════════════════════════════════
+📁 FICHIERS DE L'APPLICATION
+═══════════════════════════════════════════════════════════════
+
+DÉMARRAGE :
+  ✓ START.html              (Vérification et démarrage)
+  ✓ index.html              (Application principale)
+  ✓ TEST-DIAGNOSTIC.html    (Outil de diagnostic)
+
+DOCUMENTATION :
+  ✓ LISEZMOI.txt            (Ce fichier)
+  ✓ README.md               (Documentation complète)
+  ✓ GUIDE-DEMARRAGE.md      (Guide détaillé)
+
+APPLICATION :
+  ✓ app.css                 (Styles)
+  ✓ app.js                  (Moteur principal)
+  ✓ data.js                 (Base de données)
+
+MODULES :
+  ✓ modules/scolarite.js
+  ✓ modules/pedagogie.js
+  ✓ modules/resultats.js
+  ✓ modules/parametrage.js
+  ✓ modules/administration.js
+
+DONNÉES :
+  • database.txt            (Créé automatiquement)
+
+
+═══════════════════════════════════════════════════════════════
+🌐 NAVIGATEURS RECOMMANDÉS
+═══════════════════════════════════════════════════════════════
+
+✅ Chrome 86+ (Recommandé)
+✅ Edge 86+ (Recommandé)
+⚠️  Firefox (Fonctionne, mais sans FileSystem API)
+⚠️  Safari (Fonctionne, mais sans FileSystem API)
+
+
+═══════════════════════════════════════════════════════════════
+💡 ASTUCES
+═══════════════════════════════════════════════════════════════
+
+• Utilisez Ctrl+P pour imprimer les bulletins
+• Le thème sombre/clair se change dans le menu en bas à gauche
+• Les données sont auto-sauvegardées toutes les 30 secondes
+• Exportez régulièrement vos données (Administration → Sauvegardes)
+• Sur mobile, utilisez le menu hamburger (☰) en haut à gauche
+
+
+═══════════════════════════════════════════════════════════════
+📞 SUPPORT
+═══════════════════════════════════════════════════════════════
+
+Groupe Scolaire Ibrahima Baba Kake
+📧 Email : g.ibrahimababakake@gmail.com
+📱 Tél. : (+224) 624-24-56-24
+📱 Tél. : (+224) 624-39-63-84
+📍 Adresse : Dixinn-Centre I, Conakry, Guinée
+
+
+═══════════════════════════════════════════════════════════════
+✨ DONNÉES DE DÉMONSTRATION
+═══════════════════════════════════════════════════════════════
+
+L'application contient des données réalistes pour tester :
+  • 2 années scolaires (2024-2025, 2025-2026)
+  • 12 classes (Primaire, Collège, Lycée)
+  • 8 élèves avec notes complètes
+  • 8 matières
+  • 4 évaluations
+  • Élève test : Aïcha Diane (8ème Année)
+
+
+═══════════════════════════════════════════════════════════════
+
+Bon démarrage avec IBK School ! 🎓
+
+Version 1.0 - Octobre 2026
+
+═══════════════════════════════════════════════════════════════

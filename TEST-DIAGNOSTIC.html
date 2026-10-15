@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>IBK SCHOOL - Diagnostic</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    
+    body {
+      font-family: 'Courier New', monospace;
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 20px;
+      line-height: 1.6;
+    }
+    
+    .container {
+      max-width: 900px;
+      margin: 0 auto;
+      background: #1e293b;
+      border-radius: 12px;
+      padding: 30px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.3);
+    }
+    
+    h1 {
+      color: #60a5fa;
+      margin-bottom: 10px;
+      font-size: 24px;
+    }
+    
+    h2 {
+      color: #38bdf8;
+      margin: 25px 0 15px 0;
+      font-size: 18px;
+      border-bottom: 2px solid #334155;
+      padding-bottom: 8px;
+    }
+    
+    .status {
+      display: flex;
+      align-items: center;
+      padding: 10px;
+      margin: 5px 0;
+      border-radius: 6px;
+      background: #334155;
+      font-size: 14px;
+    }
+    
+    .status.success {
+      background: #064e3b;
+      color: #6ee7b7;
+    }
+    
+    .status.error {
+      background: #7f1d1d;
+      color: #fca5a5;
+    }
+    
+    .status.warning {
+      background: #78350f;
+      color: #fcd34d;
+    }
+    
+    .status .icon {
+      margin-right: 10px;
+      font-weight: bold;
+      font-size: 16px;
+    }
+    
+    .code-block {
+      background: #0f172a;
+      padding: 15px;
+      border-radius: 6px;
+      margin: 10px 0;
+      border-left: 4px solid #60a5fa;
+      font-size: 13px;
+      overflow-x: auto;
+    }
+    
+    .btn {
+      background: #3b82f6;
+      color: white;
+      border: none;
+      padding: 12px 24px;
+      border-radius: 6px;
+      cursor: pointer;
+      margin: 10px 5px 10px 0;
+      font-family: inherit;
+      font-size: 14px;
+      font-weight: bold;
+      transition: all 0.3s;
+    }
+    
+    .btn:hover {
+      background: #2563eb;
+      transform: translateY(-2px);
+    }
+    
+    .btn-danger {
+      background: #dc2626;
+    }
+    
+    .btn-danger:hover {
+      background: #b91c1c;
+    }
+    
+    .info {
+      background: #1e3a8a;
+      color: #bfdbfe;
+      padding: 15px;
+      border-radius: 6px;
+      margin: 15px 0;
+      border-left: 4px solid #3b82f6;
+    }
+    
+    .file-list {
+      list-style: none;
+      padding: 0;
+    }
+    
+    .file-list li {
+      padding: 8px;
+      margin: 3px 0;
+      background: #334155;
+      border-radius: 4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    
+    .file-list li.ok {
+      background: #064e3b;
+    }
+    
+    .file-list li.missing {
+      background: #7f1d1d;
+    }
+    
+    .badge {
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: bold;
+    }
+    
+    .badge.ok {
+      background: #10b981;
+      color: white;
+    }
+    
+    .badge.missing {
+      background: #ef4444;
+      color: white;
+    }
+    
+    #results {
+      margin-top: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>🔧 IBK SCHOOL - Diagnostic Système</h1>
+    <p style="color: #94a3b8; margin-bottom: 20px;">Outil de diagnostic pour vérifier l'intégrité de l'application</p>
+    
+    <div class="info">
+      <strong>ℹ️ À propos de ce diagnostic</strong><br>
+      Cet outil vérifie que tous les fichiers nécessaires au fonctionnement de l'application sont présents et accessibles.
+    </div>
+    
+    <button class="btn" onclick="runDiagnostic()">▶️ Lancer le Diagnostic</button>
+    <button class="btn btn-danger" onclick="resetApp()">🔄 Réinitialiser l'Application</button>
+    <button class="btn" onclick="openApp()">🚀 Ouvrir l'Application</button>
+    
+    <div id="results"></div>
+  </div>
+  
+  <script>
+    const requiredFiles = [
+      { path: 'index.html', name: 'Page principale', critical: true },
+      { path: 'app.css', name: 'Feuille de styles', critical: true },
+      { path: 'app.js', name: 'Script principal', critical: true },
+      { path: 'data.js', name: 'Moteur de données', critical: true },
+      { path: 'modules/scolarite.js', name: 'Module Scolarité', critical: true },
+      { path: 'modules/pedagogie.js', name: 'Module Pédagogie', critical: true },
+      { path: 'modules/resultats.js', name: 'Module Résultats', critical: true },
+      { path: 'modules/parametrage.js', name: 'Module Paramétrage', critical: true },
+      { path: 'modules/administration.js', name: 'Module Administration', critical: true },
+      { path: 'database.txt', name: 'Base de données (optionnel)', critical: false }
+    ];
+    
+    async function runDiagnostic() {
+      const results = document.getElementById('results');
+      results.innerHTML = '<h2>📊 Résultats du Diagnostic</h2>';
+      
+      // 1. Vérification des fichiers
+      results.innerHTML += '<h2>📁 Vérification des Fichiers</h2>';
+      const fileList = document.createElement('ul');
+      fileList.className = 'file-list';
+      
+      let allCriticalOk = true;
+      let filesChecked = 0;
+      let filesOk = 0;
+      let filesMissing = 0;
+      
+      for (const file of requiredFiles) {
+        filesChecked++;
+        const li = document.createElement('li');
+        
+        try {
+          const response = await fetch(file.path, { method: 'HEAD' });
+          if (response.ok) {
+            filesOk++;
+            li.className = 'ok';
+            li.innerHTML = `
+              <span>✅ ${file.name}</span>
+              <span class="badge ok">OK</span>
+            `;
+          } else {
+            throw new Error('Not found');
+          }
+        } catch (error) {
+          if (file.critical) {
+            allCriticalOk = false;
+            filesMissing++;
+          }
+          li.className = 'missing';
+          li.innerHTML = `
+            <span>❌ ${file.name} ${file.critical ? '(CRITIQUE)' : '(Optionnel)'}</span>
+            <span class="badge missing">MANQUANT</span>
+          `;
+        }
+        
+        fileList.appendChild(li);
+      }
+      
+      results.appendChild(fileList);
+      
+      // Résumé fichiers
+      const fileSummary = document.createElement('div');
+      fileSummary.className = allCriticalOk ? 'status success' : 'status error';
+      fileSummary.innerHTML = `
+        <span class="icon">${allCriticalOk ? '✓' : '✗'}</span>
+        <span>${filesOk}/${filesChecked} fichiers présents ${filesMissing > 0 ? `(${filesMissing} manquants)` : ''}</span>
+      `;
+      results.appendChild(fileSummary);
+      
+      // 2. Vérification du navigateur
+      results.innerHTML += '<h2>🌐 Vérification du Navigateur</h2>';
+      
+      const browserChecks = [
+        {
+          name: 'JavaScript',
+          ok: true,
+          message: 'JavaScript est activé ✓'
+        },
+        {
+          name: 'LocalStorage',
+          ok: typeof(Storage) !== 'undefined',
+          message: typeof(Storage) !== 'undefined' ? 'LocalStorage disponible ✓' : 'LocalStorage non disponible ✗'
+        },
+        {
+          name: 'FileSystem API',
+          ok: 'showSaveFilePicker' in window,
+          message: 'showSaveFilePicker' in window ? 
+            'FileSystem API disponible ✓ (Chrome/Edge)' : 
+            'FileSystem API non disponible (utilisez Chrome/Edge pour la meilleure expérience)'
+        },
+        {
+          name: 'Fetch API',
+          ok: 'fetch' in window,
+          message: 'fetch' in window ? 'Fetch API disponible ✓' : 'Fetch API non disponible ✗'
+        }
+      ];
+      
+      browserChecks.forEach(check => {
+        const status = document.createElement('div');
+        status.className = check.ok ? 'status success' : 'status warning';
+        status.innerHTML = `
+          <span class="icon">${check.ok ? '✓' : '⚠'}</span>
+          <span>${check.message}</span>
+        `;
+        results.appendChild(status);
+      });
+      
+      // 3. Vérification de l'environnement
+      results.innerHTML += '<h2>💻 Informations Système</h2>';
+      
+      const sysInfo = document.createElement('div');
+      sysInfo.className = 'code-block';
+      sysInfo.innerHTML = `
+<strong>Navigateur :</strong> ${navigator.userAgent}<br>
+<strong>Langue :</strong> ${navigator.language}<br>
+<strong>Plateforme :</strong> ${navigator.platform}<br>
+<strong>Cookies activés :</strong> ${navigator.cookieEnabled ? 'Oui ✓' : 'Non ✗'}<br>
+<strong>Connexion :</strong> ${navigator.onLine ? 'En ligne ✓' : 'Hors ligne'}<br>
+<strong>Résolution :</strong> ${window.screen.width}x${window.screen.height}<br>
+<strong>Viewport :</strong> ${window.innerWidth}x${window.innerHeight}
+      `;
+      results.appendChild(sysInfo);
+      
+      // 4. Vérification localStorage
+      results.innerHTML += '<h2>💾 État du LocalStorage</h2>';
+      
+      const lsData = localStorage.getItem('ibkschool_db');
+      const lsStatus = document.createElement('div');
+      
+      if (lsData) {
+        try {
+          const data = JSON.parse(lsData);
+          const keys = Object.keys(data);
+          lsStatus.className = 'status success';
+          lsStatus.innerHTML = `
+            <span class="icon">✓</span>
+            <span>Données présentes (${keys.length} tables)</span>
+          `;
+          
+          const lsDetail = document.createElement('div');
+          lsDetail.className = 'code-block';
+          lsDetail.innerHTML = `
+<strong>Tables trouvées :</strong><br>
+${keys.map(k => `• ${k}: ${Array.isArray(data[k]) ? data[k].length + ' enregistrements' : 'objet'}`).join('<br>')}
+          `;
+          results.appendChild(lsStatus);
+          results.appendChild(lsDetail);
+        } catch (e) {
+          lsStatus.className = 'status error';
+          lsStatus.innerHTML = `
+            <span class="icon">✗</span>
+            <span>Données corrompues (erreur de parsing)</span>
+          `;
+          results.appendChild(lsStatus);
+        }
+      } else {
+        lsStatus.className = 'status warning';
+        lsStatus.innerHTML = `
+          <span class="icon">⚠</span>
+          <span>Aucune donnée dans localStorage (première utilisation ?)</span>
+        `;
+        results.appendChild(lsStatus);
+      }
+      
+      // 5. Recommandations
+      results.innerHTML += '<h2>💡 Recommandations</h2>';
+      
+      const recommendations = [];
+      
+      if (!allCriticalOk) {
+        recommendations.push({
+          type: 'error',
+          icon: '🔴',
+          text: 'CRITIQUE : Des fichiers essentiels sont manquants. L\'application ne fonctionnera pas correctement.'
+        });
+      }
+      
+      if (!('showSaveFilePicker' in window)) {
+        recommendations.push({
+          type: 'warning',
+          icon: '⚠️',
+          text: 'Utilisez Chrome ou Edge pour activer la synchronisation automatique avec database.txt'
+        });
+      }
+      
+      if (!lsData) {
+        recommendations.push({
+          type: 'warning',
+          icon: '💾',
+          text: 'Aucune donnée trouvée. Les données initiales seront chargées au premier démarrage.'
+        });
+      }
+      
+      if (window.innerWidth < 768) {
+        recommendations.push({
+          type: 'info',
+          icon: 'ℹ️',
+          text: 'Résolution mobile détectée. L\'interface s\'adaptera automatiquement.'
+        });
+      }
+      
+      if (recommendations.length === 0) {
+        recommendations.push({
+          type: 'success',
+          icon: '✅',
+          text: 'Tout est en ordre ! L\'application devrait fonctionner parfaitement.'
+        });
+      }
+      
+      recommendations.forEach(rec => {
+        const recDiv = document.createElement('div');
+        recDiv.className = `status ${rec.type}`;
+        recDiv.innerHTML = `
+          <span class="icon">${rec.icon}</span>
+          <span>${rec.text}</span>
+        `;
+        results.appendChild(recDiv);
+      });
+      
+      // Boutons d'action
+      results.innerHTML += '<h2>⚡ Actions Rapides</h2>';
+      
+      const actions = document.createElement('div');
+      actions.innerHTML = `
+        <button class="btn" onclick="testLogin()">🧪 Tester la Connexion</button>
+        <button class="btn" onclick="viewLocalStorage()">👁️ Voir LocalStorage</button>
+        <button class="btn btn-danger" onclick="if(confirm('Êtes-vous sûr ?')) localStorage.clear(); alert('LocalStorage vidé !'); location.reload();">🗑️ Vider LocalStorage</button>
+      `;
+      results.appendChild(actions);
+    }
+    
+    function resetApp() {
+      if (confirm('⚠️ ATTENTION : Cela va effacer toutes les données et réinitialiser l\'application.\n\nContinuer ?')) {
+        localStorage.clear();
+        sessionStorage.clear();
+        alert('✅ Application réinitialisée ! La page va se recharger.');
+        location.reload();
+      }
+    }
+    
+    function openApp() {
+      window.location.href = 'index.html';
+    }
+    
+    function testLogin() {
+      alert('🧪 Test de connexion\n\nIdentifiants de test :\n• admin / admin123\n• directeur / dir123\n\nCliquez sur OK pour ouvrir l\'application et tester.');
+      openApp();
+    }
+    
+    function viewLocalStorage() {
+      const data = localStorage.getItem('ibkschool_db');
+      if (data) {
+        const popup = window.open('', 'LocalStorage', 'width=800,height=600');
+        popup.document.write('<html><head><title>LocalStorage Content</title></head><body>');
+        popup.document.write('<pre style="font-family:monospace;font-size:12px;padding:20px;">');
+        popup.document.write(JSON.stringify(JSON.parse(data), null, 2));
+        popup.document.write('</pre></body></html>');
+      } else {
+        alert('ℹ️ LocalStorage est vide.');
+      }
+    }
+  </script>
+</body>
+</html>
