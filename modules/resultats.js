@@ -14,7 +14,7 @@ const Resultats = (() => {
   const _f = { approbateur: '', annee: null, periode: 1, classe: '', categorie: '', date: new Date().toISOString().slice(0, 10), rapport: 'liste' };
 
   function anneeId() {
-    if (!_f.annee) _f.annee = DB.getAnneeActive()?.id || DB.getAnnees()[0]?.id || null;
+    if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; }
     return +_f.annee;
   }
   function classesFiltrees() {
@@ -58,11 +58,24 @@ const Resultats = (() => {
   const numeroCourant = () => DB.getPeriodeById(_f.periode)?.numero;
   /** Libellé de la période courante (période propre à la catégorie de la classe, ou « 1er Trimestre / 1er Semestre » en vue mixte) */
   function perInfo() {
+    if (+_f.periode === 0) return { nom: 'Année scolaire', court: 'annuel' };
     const cl = _f.classe ? DB.getClasseById(_f.classe) : null;
     if (cl) { const p = DB.periodeDeClasse(cl.id, _f.periode); return { nom: p?.nom || '—', court: p?.court || '' }; }
     const gs = DB.getPeriodesParNumero(_f.categorie ? +_f.categorie : null);
     const g = gs.find(x => x.numero === numeroCourant()) || gs[0];
     return g ? { nom: g.nom, court: g.court } : { nom: '—', court: '' };
+  }
+
+  /** Périmètre « résultats provisoires / définitifs » : classes affichées × période courante */
+  function perimetre(classes) {
+    const items = classes.map(c => ({ id_classe: c.id, id_periode: +_f.periode === 0 ? 0 : DB.periodeDeClasse(c.id, _f.periode)?.id })).filter(i => i.id_periode !== undefined);
+    return { id_annee: anneeId(), titre: (classes.length === 1 ? classes[0].nom : classes.length + ' classes') + ' — ' + perInfo().nom, items };
+  }
+  /** Bandeau de statut + invite d'ouverture (une fois par session et par périmètre) */
+  function statutBloc(classes) {
+    const p = perimetre(classes);
+    setTimeout(() => Statuts.demander(p), 150);
+    return Statuts.barre(p);
   }
 
   let _refresh = () => {};
@@ -103,7 +116,7 @@ const Resultats = (() => {
       const bTab = b.getAttribute('onclick')?.match(/'([^']+)'/)?.[1];
       b.classList.toggle('active', bTab === tab);
     });
-    if (+_f.periode === 0 && tab !== 'rapports') _f.periode = 1;
+    if (+_f.periode === 0 && tab !== 'rapports' && tab !== 'palmares') _f.periode = 1;
     switch (tab) {
       case 'bulletins':    renderBulletins();    break;
       case 'rapports':     Rapports.render();    break;
@@ -169,7 +182,7 @@ const Resultats = (() => {
         ], rows, 'Aucun élève')}
       </div>`;
     }
-    host.innerHTML = barreFiltres({ date: true, onchange: 'Resultats.renderBulletins' }) + body;
+    host.innerHTML = barreFiltres({ date: true, onchange: 'Resultats.renderBulletins' }) + (cl ? statutBloc([cl]) : '') + body;
   }
   function rechercheBulletin(v) {
     _bulSearch = v; renderBulletins();
@@ -240,7 +253,7 @@ const Resultats = (() => {
     const colorOf = p => p >= 50 ? 'var(--success)' : 'var(--danger)';
     const detail = _f.classe && rows[0] ? rows[0].stats : null;
 
-    host.innerHTML = barreFiltres({ onchange: 'Resultats.renderStatistiques' }) + `
+    host.innerHTML = barreFiltres({ onchange: 'Resultats.renderStatistiques' }) + (rows.length ? statutBloc(rows.map(r => r.classe)) : '') + `
       <div class="stats-grid" style="margin-bottom:1.25rem">
         <div class="stat-card"><div class="stat-icon blue"><i class="fas fa-user-graduate"></i></div><div class="stat-info"><div class="stat-value">${g.eff}</div><div class="stat-label">Effectif</div></div></div>
         <div class="stat-card"><div class="stat-icon green"><i class="fas fa-check-circle"></i></div><div class="stat-info"><div class="stat-value">${g.adm}</div><div class="stat-label">Ont la moyenne</div>
@@ -280,48 +293,74 @@ const Resultats = (() => {
   }
 
   /* ════════════════════════════════
-     PALMARÈS
+     PALMARÈS — les trois premiers de chaque classe (jamais de mélange entre classes)
+     • calculé automatiquement pour la période choisie (trimestre / semestre) ou pour l'année ; se met à jour à chaque nouvelle note
+     • rang « compétition » : les ex æquo partagent le rang (1, 1, 3) et sont tous affichés ; ordre entre ex æquo : moyenne des compositions, puis alphabétique
   ════════════════════════════════ */
+  function palmaresData() {
+    const annuel = +_f.periode === 0;
+    return classesFiltrees().filter(c => !_f.classe || c.id === +_f.classe).flatMap(c => {
+      const pid = annuel ? 0 : DB.periodeDeClasse(c.id, _f.periode)?.id;
+      if (pid === undefined || pid === null) return [];
+      return DB.classementTop({ id_annee: anneeId(), id_periode: pid, id_classe: c.id, n: 3 });
+    });
+  }
+  const rangTexte = p => DB.rangLabel(p.rang) + (p.ex_aequo ? ' ex æquo' : '');
+
   function renderPalmares() {
     _refresh = renderPalmares;
     const host = document.getElementById('res-content');
-    const rows = DB.resumeAnnee(anneeId(), _f.periode, _f.categorie || null).filter(r => !_f.classe || r.classe.id === +_f.classe);
-    const tous = [];
-    rows.forEach(r => r.per.eleves.forEach(e => { if (e.moyenne_generale !== null) tous.push({ ...e, classe: r.classe, bareme: r.per.bareme, pct: e.moyenne_generale / r.per.bareme * 100 }); }));
-    tous.sort((a, b) => b.pct - a.pct);
-    const top = tous.slice(0, 10);
-    const mixte = new Set(rows.map(r => r.per.bareme)).size > 1;
-    const med = ['🥇', '🥈', '🥉'];
-
-    host.innerHTML = barreFiltres({ onchange: 'Resultats.renderPalmares' }) + `
-      <div class="card">
-        <div class="card-header"><div><div class="card-title"><i class="fas fa-trophy" style="color:var(--warning)"></i> Top 10 — ${_f.classe ? esc(rows[0]?.classe.nom || '') : 'Établissement'} · ${perInfo().nom}</div>
-          ${mixte ? '<div class="card-subtitle">Niveaux mêlés : le classement compare les moyennes en % du barème.</div>' : ''}</div>
-          <button class="btn btn-sm btn-secondary" onclick="Resultats.exporterPalmares()"><i class="fas fa-file-csv"></i> CSV</button></div>
-        ${App.buildTable([
-          { label: 'Rang', render: (r, i) => `<strong style="font-size:1.05rem">${med[i] || '#' + (i + 1)}</strong>` },
-          { label: 'Élève', render: r => `<div style="display:flex;align-items:center;gap:.65rem;">${App.avatar(r.eleve, 36)}<div><div style="font-weight:700">${esc(r.eleve.prenom)} ${esc(r.eleve.nom)}</div>
-            <div style="font-size:.75rem;color:var(--text-muted)">${esc(r.eleve.matricule)}</div></div></div>` },
-          { label: 'Classe', render: r => `<span class="badge badge-blue">${esc(r.classe.nom)}</span>` },
-          { label: 'Moyenne', render: r => `<span class="badge ${App.getMentionClass(r.moyenne_generale, r.bareme)}" style="font-size:.95rem">${fm(r.moyenne_generale)}/${r.bareme}</span>` },
-          { label: 'Appréciation', render: r => `<strong>${r.appreciation}</strong>` },
-          { label: 'Bulletin', render: r => `<button class="btn btn-sm btn-primary" onclick="Resultats.voirBulletin(${r.id_inscription})"><i class="fas fa-file-alt"></i></button>` }
-        ], top, 'Aucun résultat (aucune note saisie)')}
-      </div>`;
+    const data = palmaresData(), med = { 1: '🥇', 2: '🥈', 3: '🥉' };
+    const classes = classesFiltrees().filter(c => !_f.classe || c.id === +_f.classe);
+    host.innerHTML = barreFiltres({ annuel: true, onchange: 'Resultats.renderPalmares' }) + (classes.length ? statutBloc(classes) : '') + `
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.6rem;margin-bottom:1rem">
+        <div><div class="card-title"><i class="fas fa-trophy" style="color:var(--warning)"></i> Trois premiers de chaque classe — ${esc(perInfo().nom)}</div>
+          <div class="card-subtitle">Classement établi classe par classe ; les ex æquo sont tous affichés.</div></div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+          <button class="btn btn-sm btn-secondary" onclick="Resultats.exporterPalmares()"><i class="fas fa-file-csv"></i> CSV</button>
+          <button class="btn btn-sm btn-primary" onclick="Resultats.imprimerPalmares()"><i class="fas fa-print"></i> Imprimer</button></div></div>
+      ${data.length ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:1rem">${data.map(c => `
+        <div class="card">
+          <div class="card-header"><div><div class="card-title"><i class="fas fa-chalkboard"></i> ${esc(c.classe.nom)}</div>
+            <div class="card-subtitle">${esc(c.categorie.nom)} · ${c.notes}/${c.effectif} élève(s) notés</div></div>
+            <span class="badge ${c.statut === 'definitif' ? 'badge-green' : 'badge-orange'}">${c.statut === 'definitif' ? 'Définitifs' : 'Provisoires'}</span></div>
+          ${c.premiers.length ? c.premiers.map(p => `
+            <div style="display:flex;align-items:center;gap:.65rem;padding:.5rem 0;border-bottom:1px solid var(--border)">
+              <strong style="width:5.2rem;font-size:.92rem">${med[p.rang] || ''} ${esc(rangTexte(p))}</strong>
+              ${App.avatar(p.eleve, 34)}
+              <div style="flex:1;min-width:0"><div style="font-weight:700">${esc(p.eleve.prenom)} ${esc(p.eleve.nom)}</div>
+                <div style="font-size:.74rem;color:var(--text-muted)">${esc(p.eleve.matricule)} · ${esc(p.appreciation || '')}</div></div>
+              <span class="badge ${App.getMentionClass(p.moyenne, c.bareme)}" style="font-size:.9rem">${fm(p.moyenne)}/${c.bareme}</span>
+              ${p.id_inscription && +_f.periode !== 0 ? `<button class="btn btn-sm btn-ghost" title="Bulletin" onclick="Resultats.voirBulletin(${p.id_inscription})"><i class="fas fa-file-alt"></i></button>` : ''}
+            </div>`).join('') : '<p style="color:var(--text-muted);font-size:.85rem;padding:.6rem 0">Aucune moyenne calculée pour cette classe (aucune note saisie).</p>'}
+        </div>`).join('')}</div>` : '<div class="card"><p style="color:var(--text-muted)">Aucune classe pour ces filtres.</p></div>'}`;
+  }
+  function lignesPalmares() {
+    const o = [];
+    palmaresData().forEach(c => c.premiers.forEach(p => o.push({ classe: c.classe.nom, periode: c.periode.nom, rang: rangTexte(p), matricule: p.eleve.matricule, nom: p.eleve.nom, prenom: p.eleve.prenom,
+      moyenne: fm(p.moyenne), bareme: c.bareme, appreciation: p.appreciation || '', statut: c.statut === 'definitif' ? 'définitif' : 'provisoire' })));
+    return o;
   }
   function exporterPalmares() {
-    const rows = DB.resumeAnnee(anneeId(), _f.periode, _f.categorie || null).filter(r => !_f.classe || r.classe.id === +_f.classe);
-    const tous = [];
-    rows.forEach(r => r.per.eleves.forEach(e => { if (e.moyenne_generale !== null) tous.push({ classe: r.classe.nom, rang_classe: e.rang, matricule: e.eleve.matricule, nom: e.eleve.nom, prenom: e.eleve.prenom,
-      moyenne: fm(e.moyenne_generale), bareme: r.per.bareme, appreciation: e.appreciation, _p: e.moyenne_generale / r.per.bareme }); }));
-    tous.sort((a, b) => b._p - a._p).forEach((t, i) => { t.rang_general = i + 1; delete t._p; });
-    DB.exportCSV(tous, 'palmares_' + perInfo().court);
+    const l = lignesPalmares(); if (!l.length) { App.toast('warning', 'Rien à exporter', 'Aucun résultat pour ces filtres.'); return; }
+    DB.exportCSV(l, 'palmares_' + perInfo().court); App.toast('success', 'Export CSV', l.length + ' ligne(s).');
+  }
+  function imprimerPalmares() {
+    const data = palmaresData(); if (!data.length) { App.toast('warning', 'Rien à imprimer', 'Aucun résultat pour ces filtres.'); return; }
+    const p = perimetre(classesFiltrees().filter(c => !_f.classe || c.id === +_f.classe)), an = DB.getAnneeById(anneeId());
+    const corps = data.map(c => `<h3 style="margin:14px 0 4px">${esc(c.classe.nom)} <small style="font-weight:400">(${esc(c.categorie.nom)})</small></h3>
+      <table class="t"><thead><tr><th>Rang</th><th>Matricule</th><th>Nom et prénom</th><th>Moyenne</th><th>Appréciation</th></tr></thead><tbody>
+      ${c.premiers.map(x => `<tr><td>${esc(rangTexte(x))}</td><td>${esc(x.eleve.matricule)}</td><td>${esc(x.eleve.nom)} ${esc(x.eleve.prenom)}</td><td>${fm(x.moyenne)}/${c.bareme}</td><td>${esc(x.appreciation || '')}</td></tr>`).join('') || '<tr><td colspan="5">Aucune moyenne calculée</td></tr>'}</tbody></table>`).join('');
+    Docs.imprimer('Palmarès', `<div class="page"><h1 style="text-align:center">Palmarès — trois premiers de chaque classe</h1>
+      <p style="text-align:center">${esc(DB.getEcole().nom || '')} · Année scolaire ${esc(an?.annee || '')} · ${esc(perInfo().nom)}</p>
+      <p style="text-align:center;font-weight:700">${esc(Statuts.libelleDocument(p))}</p>${corps}</div>`,
+      'h1{font-size:18px}.t{width:100%;border-collapse:collapse;font-size:12px}.t th,.t td{border:1px solid #333;padding:4px 6px;text-align:left}.t th{background:#eee}');
   }
 
   return {
     render, switchTab, setFiltre, setDate, setApprobateur,
     renderBulletins, rechercheBulletin, voirBulletin, imprimerEleve, imprimerClasse, pdfEleve, pdfClasse, exportBulletinsCSV,
-    renderStatistiques, exporterRecap, renderPalmares, exporterPalmares,
+    renderStatistiques, exporterRecap, renderPalmares, exporterPalmares, imprimerPalmares,
     bulletinHTML
   };
 })();

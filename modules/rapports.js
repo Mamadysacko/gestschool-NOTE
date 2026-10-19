@@ -47,7 +47,7 @@ const Rapports = (() => {
     @page { @bottom-right { content: 'Page ' counter(page) ' / ' counter(pages); font: 9px Arial; } }`;
 
   /* ── filtres ── */
-  const anneeId = () => { if (!_f.annee) _f.annee = DB.getAnneeActive()?.id || DB.getAnnees()[0]?.id || null; return +_f.annee; };
+  const anneeId = () => { if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; } return +_f.annee; };
   const niveauDe = c => { const m = /(\d+)/.exec(c.nom); return m ? +m[1] : null; };
   const lib = c => c.nom + (c.salle ? ' — ' + c.salle : '');
   const periodeDe = (cl, numero) => DB.getPeriodes(cl.id_categorie).find(p => p.numero === numero) || null;
@@ -69,6 +69,8 @@ const Rapports = (() => {
     if (!annuel() && !groupes.some(g => g.numero === +_f.periode)) _f.periode = groupes[0]?.numero ?? 0;
     if (_f.classe && !classesFiltrees().some(c => c.id === +_f.classe)) _f.classe = '';
     const doc = construire();
+    const pStat = perimetre(classesFiltrees().filter(c => annuel() || periodeDe(c, +_f.periode)));
+    setTimeout(() => Statuts.demander(pStat), 150);
 
     host.innerHTML = `
       <div class="filter-bar">
@@ -103,6 +105,7 @@ const Rapports = (() => {
           <button class="btn btn-sm btn-secondary" onclick="Rapports.exporter('doc')"><i class="fas fa-file-word"></i> Word</button>
           <button class="btn btn-sm btn-secondary" onclick="Rapports.exporter('csv')"><i class="fas fa-file-csv"></i> CSV</button>
         </div></div>
+      ${Statuts.barre(pStat)}
       ${doc.avertissements.map(a => `<div class="alert alert-warning" style="margin-bottom:.6rem"><i class="fas fa-exclamation-triangle"></i><div>${a}</div></div>`).join('')}
       <style>${Docs.REPORT_CSS}${CSS}</style>
       <div style="overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm)"><div class="rep" id="rapport-zone">${doc.cover}${doc.body}</div></div>`;
@@ -117,7 +120,8 @@ const Rapports = (() => {
   }
 
   /* ── briques communes ── */
-  const pfoot = (titre, annee, per) => `<div class="pfoot"><span>${esc(DB.getEcole().nom || '')}</span><span>${esc(titre)} — ${esc(per)}</span><span>Année scolaire ${esc(annee.annee)}</span></div>`;
+  let _mention = '';
+  const pfoot = (titre, annee, per) => `<div class="pfoot"><span>${esc(DB.getEcole().nom || '')}</span><span>${esc(titre)} — ${esc(per)}${_mention ? ' — ' + esc(_mention) : ''}</span><span>Année scolaire ${esc(annee.annee)}</span></div>`;
   const periodeLabel = classes => annuel() ? 'Rapport annuel'
     : [...new Set(classes.map(c => periodeDe(c, +_f.periode)?.nom).filter(Boolean))].join(' / ');
 
@@ -134,6 +138,7 @@ const Rapports = (() => {
       <div class="annee">Année scolaire ${esc(annee.annee)}</div>
       <h1 class="titre">${esc(titre)}</h1>
       <div class="periode">${esc(perLabel)}</div>
+      ${_mention ? `<div class="statut-doc" style="font-weight:700;letter-spacing:.5px;margin-top:6px;color:${/DÉFINITIFS/.test(_mention) && !/PARTIEL/.test(_mention) ? '#15803d' : '#b45309'}">${esc(_mention)}</div>` : ''}
       <div class="portee"><b>Catégorie :</b> ${esc(cats.join(', ') || '—')}<br>
         <b>${classes.length > 1 ? 'Classes' : 'Classe'} :</b> ${esc(classes.length > 6 ? classes.length + ' classes' : classes.map(lib).join(', ') || '—')}</div>
       <div class="resp"><span class="fn">Le Directeur des Études</span><br><br><br>${esc(e.directeur_etudes || '')}</div>
@@ -141,6 +146,11 @@ const Rapports = (() => {
     </div>`;
   }
 
+  /** Périmètre des résultats provisoires / définitifs du rapport affiché */
+  function perimetre(classes) {
+    const items = classes.map(c => ({ id_classe: c.id, id_periode: annuel() ? 0 : periodeDe(c, +_f.periode)?.id })).filter(i => i.id_periode !== undefined);
+    return { id_annee: anneeId(), titre: (classes.length === 1 ? lib(classes[0]) : classes.length + ' classes') + ' — ' + (annuel() ? 'année scolaire' : periodeLabel(classes)), items };
+  }
   const entete = () => Docs.enteteRapport(DB.getEcole(), DB.getAnneeById(anneeId()));
   const sign = () => Docs.blocSignatures(DB.getEcole(), _f.date, { approbateur: _f.approbateur });
   const tri = (a, b) => (a.rang || 999) - (b.rang || 999) || a.eleve.nom.localeCompare(b.eleve.nom, 'fr');
@@ -178,12 +188,18 @@ const Rapports = (() => {
       Graph.donut({ titre: 'Répartition garçons / filles', parts: [{ label: 'Garçons', valeur: eff.length - F, couleur: '#2563eb' }, { label: 'Filles', valeur: F, couleur: '#db2777' }] }),
       ks.length ? Graph.barres({ titre: 'Répartition des élèves par âge', labels: ks.map(k => k + ' ans'), series: [{ nom: 'Élèves', valeurs: ks.map(k => ages[k]) }] }) : '');
   }
+  /** Les trois premiers d'une classe (rang compétition : tous les ex æquo sont conservés ; ordre : moyenne de composition, puis alphabétique) */
+  function premiersClasse(notes) {
+    return notes.filter(r => r.rang && r.rang <= 3)
+      .sort((a, b) => a.rang - b.rang || ((b.moy_compo ?? -1) - (a.moy_compo ?? -1)) || (a.eleve.nom + a.eleve.prenom).localeCompare(b.eleve.nom + b.eleve.prenom, 'fr'))
+      .map(r => ({ r, rangTxt: (r.rang === 1 ? '1er' : r.rang + 'e') + (notes.filter(x => x.rang === r.rang).length > 1 ? ' ex æquo' : '') }));
+  }
   function grClassementP(per, rows) {
     const notes = rows.filter(r => r.moyenne_generale !== null), ok = notes.filter(r => reussi(r.moyenne_generale, per.seuil)).length;
     return titreGr('Analyse graphique — ' + lib(per.classe)) + grille(
       Graph.histogramme({ titre: 'Répartition des moyennes générales', valeurs: notes.map(r => r.moyenne_generale), bareme: per.bareme }),
       Graph.donut({ titre: 'Réussite à la période', parts: [{ label: 'Moyenne atteinte', valeur: ok, couleur: '#16a34a' }, { label: 'Sous la moyenne', valeur: notes.length - ok, couleur: '#dc2626' }] }),
-      Graph.barresH({ titre: 'Dix meilleures moyennes', items: notes.slice(0, 10).map(r => ({ label: r.eleve.prenom + ' ' + String(r.eleve.nom).toUpperCase(), valeur: Math.round(r.moyenne_generale * 100) / 100 })), max: per.bareme }));
+      Graph.barresH({ titre: 'Trois premiers de la classe', items: premiersClasse(notes).map(p => ({ label: p.rangTxt + ' · ' + p.r.eleve.prenom + ' ' + String(p.r.eleve.nom).toUpperCase(), valeur: Math.round(p.r.moyenne_generale * 100) / 100 })), max: per.bareme }));
   }
   function grClassementA(d, rows, moyCl, cl) {
     const notes = d.lignes.filter(l => l.a.moyenne !== null);
@@ -475,6 +491,7 @@ const Rapports = (() => {
     }
     if (!classes.length) return { cover: '', body: '<p style="padding:1rem">Aucune classe pour ces filtres.</p>', csv: [], paysage: false, avertissements: avert, titre: '' };
     const perLabel = periodeLabel(classes);
+    _mention = Statuts.libelleDocument(perimetre(classes));
     const fn = { liste: rapportListe, classement: rapportClassement, stat: rapportStat, central: rapportCentral }[_f.type];
     const r = fn(classes, annee, perLabel);
     if (annuel() && _f.type !== 'liste') {

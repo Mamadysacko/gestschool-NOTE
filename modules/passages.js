@@ -20,7 +20,7 @@ const Passages = (() => {
   const badgeStatut = { en_attente: ['orange', 'En attente'], valide: ['green', 'Validé'], refuse: ['red', 'Refusé'] };
   const peut = () => DB.peutValiderPassage(App.user);
 
-  function anneeOrigine() { if (!_f.annee) _f.annee = DB.getAnneeActive()?.id || DB.getAnnees()[0]?.id || null; return +_f.annee; }
+  function anneeOrigine() { if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; } return +_f.annee; }
   function anneeDest() {
     if (!_f.dest || +_f.dest === anneeOrigine()) _f.dest = DB.getAnneeSuivante(anneeOrigine())?.id || '';
     return _f.dest ? +_f.dest : null;
@@ -38,7 +38,6 @@ const Passages = (() => {
       .filter(p => !_f.classe || p.id_classe_origine === +_f.classe)
       .sort((a, b) => b.id - a.id);
     const pg = App.paginate(rows, _f.page, 15);
-    const valideurs = DB.getEcole().passage_valideurs || ['superadmin', 'directeur'];
 
     host.innerHTML = `
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;flex-wrap:wrap;gap:.75rem;">
@@ -58,10 +57,6 @@ const Passages = (() => {
         <label><i class="fas fa-chalkboard"></i> Classe
           <select class="filter-select" onchange="Passages.set('classe', this.value)"><option value="">Toutes</option>
             ${classes.map(c => `<option value="${c.id}" ${+_f.classe === c.id ? 'selected' : ''}>${esc(lib(c))}</option>`).join('')}</select></label>
-        ${App.isSuperAdmin() ? `<label><i class="fas fa-user-check"></i> Approbation par
-          <select class="filter-select" onchange="Passages.setValideurs(this.value)">
-            <option value="dir" ${valideurs.includes('directeur') ? 'selected' : ''}>Directeur et super administrateur</option>
-            <option value="sa" ${!valideurs.includes('directeur') ? 'selected' : ''}>Super administrateur seul</option></select></label>` : ''}
       </div>
       ${!dest ? '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i><div>Aucune année de destination : créez l\'année suivante dans Paramétrage → Années scolaires (et ses classes) pour préparer les passages.</div></div>' : ''}
       <div class="tabs-nav" style="margin-bottom:1rem">
@@ -207,10 +202,6 @@ const Passages = (() => {
     } catch (err) { App.toast('error', 'Demande refusée', err.message); }
   }
 
-  function setValideurs(v) {
-    DB.updateEcole({ passage_valideurs: v === 'sa' ? ['superadmin'] : ['superadmin', 'directeur'] });
-    App.toast('success', 'Circuit d\'approbation mis à jour'); render();
-  }
 
-  return { render, set, page, cocher, toutSelectionner, preparer, modifier, valider, validerSelection, refuser, confirmerRefus, demandeManuelle, enregistrerDemande, setValideurs };
+  return { render, set, page, cocher, toutSelectionner, preparer, modifier, valider, validerSelection, refuser, confirmerRefus, demandeManuelle, enregistrerDemande };
 })();

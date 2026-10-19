@@ -1,0 +1,126 @@
+Faire un git push avec un deuxieme version adaptape avant la version commerciale
+
+instaurer la procedure de fiche d'incription et de reinscription 
+
+
+chaque annee tout les donne doivent etre mise à jours classe,matiere,affectation classe matiere,
+maintenir Catégories Périodes Types d'évaluation et que ceuci soit adaptable au chagement d'année
+puis apres la creation d'une nouvelle année proposer un fenetre lui permetant de reconduite les ancience configuration de l'année passer afin d'evite de refaire la meme chose chaque année
+
+METTRE LE UNE PLACE SUR LA SUR LA FICHE DE NOTE POUR L'ENSEIGNANT
+
+SUPPRIMER SALLE3
+SUPRIMER CAPACITE MAX ET PRENDRE EN FONCTION DES ELEVE ENREGISTRER s'ettendre automatiquement
+FIHCE LES NOTE METTRE LA SIGNATURE DU PROF
+Pré-remplir avec les notes de composition saisies EST à supprimer
+
+transformer l'application en sass fait que la scolarite soit lier à la gstion des note pour les eta lissement créer de facons automatique
+
+PERMETRE LA MODIFICATION DES INFORMATION DE LA ETABLISSEMENT 
+
+securite
+lors de la creation d'une année mettre une notification pour le payement de la licence
+transformer l'application en exe pour plus de securite
+
+disposition des onglet
+mettre la l'onglet classe dans paramettrage
+AJOUTE CONFIGURATION DE COULLEUR
+APRES CRATION D'UNE NOUVELLE ANNEE QUE LES MEME CLASSE SOIT RECONDUIT parreille aussi pour les matiere tout en gardant les affectatons, de l'an passe MES TOUTE VIDE ET APPARTENANT à CETTE année sans oublier que tout es en fonctionde l'anneée selectionnée
+categorie, type d'evaluation et periode soit aussi intacte et qu'il soit 
+afin d'evite les rentrer les meme information à chaqeue creation d'une nouvelle année scolaire
+
+
+les gestions de passage pour une nouvelle annee
+créer un onglet réinscrire
+créer une page permettant de faire la réinscription des eleves en rentrant le matricule et cella affiche toute les informations qui lui concerne ,information personnelle,classe  et autre et la siuation de ces note (premier deuxieme troisieme trimestre ou 1 premier deuxiemme semestre) en fonction de sa cathegorieplus sa moeyenne annuelle apres affichage de ces information la page doit proposer de un champs de liste des  classe qu'il peut tier par categorie
+puis avec un des bouton qui doivent s'afficher par en fonction de la moyenne annuelle pour le primaire la mouyenne de la passage est deux 5/10 POUR LES COLLEGE ET le lycce la moyenne de passage est de 10 sur 20 s'il attient la moyenne de passe qu'il affiche deux bouton (transferer,et passe en classe superiperieur) s'il n'a pas la moyenne que affiche deux bouton (transferer et redouble la classe)
+s'il passe en classe superieur qu'il affiche sa salle de destination et une fois electionner l'eleve est automatiquement reinscrit dans la salle avec les meme information tout en laisson des trasse pour cela
+s'il redouble la classe l'evele est reste dans le meme classe mais pour la nouvelle annee en cours pour rendant pofessionnelle
+s'il est transfere cela veux dire que l'eleve n'est plus de lecole
+attion sans oublier que d'un eleve transferer peux revenir apres plusieur annee apres où il a valider fait deux ou classe de suite tout passant enclasseur superieur dans sont ecole il était et vient maintenant pour une troisiemme année et le sytemme doit voir gerer cella aussi tout cela en faison son reincription et cela doit etre fait en récupérant toute ces enciene information tout en puis permetant de rentrer les non de son ancien ecole la dernier salle frequante, puis la moyenne annuelle puis fait sa reincription dans une nouvelle classe 
+
+sur dans le paramettre ajoute un fonction qui me permetrat  selection les classe d'examen et les autre classe sont pri automatiqument comme classe intermedaire et lors dela reincription cela doit etre pris en compte car les classe d'examen il doit y avoir tout deux option (
+
+
+
+faire une version commerciale avec un supper admin
+Aucun utilisateur ne doi acceder au information du supper admin car il est de dessus de tout les utilisateurs et faire un tres bonne gestiond es role est permission
+en suite des que un utilisateur créer le compte d'un autre celui ci ne doit pas voir les information de son createur meme si il lui donne la permision de créer role et utilisateur et cela de facon hierachique et celui qui est à l'entete de creation à aces à tout les information que sont subordonne effectue
+SUPPRIMER Établissements
+ajoute une aoption si ajoter la photo sur le bulletin ou pas et aussi les collonne à afficher sur le bulletin c'est à dire faire une personnalisation des information qui doivent etre sur le bulletin
+
+
+trouver un logo pour GES-SHOOL DEVELOPER PAR L'ENTREPRISE KJS GROUPE (administrateur,service commerciale de la region,)
+faire un formulaire d'inscription pour une ecole 
+faire une attesation de contrat
+faire une affiche pour la pub
+faire une affiche pour nos partenaire
+faire prouver un nom de poste pour nos partenaire
+faire un format de contrat pour nos partenaire
+faire un logo pour gest shool en liaison avec kjs groupe
+faire un deux t hirts pour kjs et deux avec ges school avec kepi
+mettre en place des document qui doivent etre imprier (fiche de note bulletin ...
+faire un recu pour les payement de licence
+mettre à jours le site web le ksj et créer un section nos produit ou expliquez les fonctionnement de nos application
+mettre en place un système de securite pour les gestion de la silence
+créer un ondrive pour les information de l'entreprise
+
+mettre à jours le barreme d'appreciation 
+mettre à jour le tableau de bord
+
+
+Gestion de la securité pour les gestion des licence
+1 créer un compte super administrateur qui pour l'application qui créer un compte simpte admin qui vas vas créer les autre utilisateur de l'ecole
+le super admin un acces complet sur toute l'application 
+le simple admin créer l'année scolaire et active l'application 
+Le code d'activation est de 10 ANS POUR CHAQUE ECOLE ENREGISTRER 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+SCOLARITE
+APRES CRATION D'UNE NOUVELLE ANNEE QUE LES MEME CLASSE SOIT RECONDUIT parreille aussi pour les matiere tout en gardant les affectatons, de l'an passe MES TOUTE VIDE ET APPARTENANT à CETTE année sans oublier que tout es en fonctionde l'anneée selectionnée
+categorie, type d'evaluation et periode soit aussi intacte et qu'il soit 
+afin d'evite les rentrer les meme information à chaqeue creation d'une nouvelle année scolaire
+L'inscription doit se faire en fonction de la liste des admis
+
+AJOUTER CONTACT PARENT Parent / tuteur
+
+LORS DE Nouvelle affectation POUR LA PAEI DES enseignant pour les enseingnant du college il peuvent etre affecter à plussieur matiere en à plusieur calsse
+faire une selection de les matiere en fonction des classe
+
+
+REDUIRE LES ACTIONS DE CLIC AVANT DE TERMIMER UN PROCEDURE AMELIORE L'EXPERIENCE UTILISATEUR
+
+TOUT CE QUI EST PAYEMENT L'ANNE EST PRIS EN COMPTE EN FONCTION DE N'ANNE SCOLAIRE CREER
+
+CORRIGE TOUTE LES ERREUR LIER à LA GESTION DE LA COMPTABILIER ET AUSSI PLUS PRECISEMEN LA GESTION DE PAIE DE DEPENSE DETTE ENTERIEUR ET ENCAISSEMEN
+PUIS REDUITE LES CLIC POSSIBLE AFIN DE NE PAS RENDRE en fonction avec plusieur clic pour aboutir à un resultat
+ 
+supprime Retenues fixes (mensuel)  Libellé des retenues Tarif horaire cela revient à faire de tels sorte que que la gestion horaire ne soit pas prise en compte mais juste le salaire qui doit etre insere automatiquement
+POUR TOUT LES CALCUL AUTOMAIQUE DU SOMME FAIRE UN ARONDISSEMENT DE PROPFESIONNELLE NE PAS FAIRE 6666 PLUS TOT 6000 OU 6500 EN SUITE CACULER QUE TOUT CORRECTE PAR IL N'EXISTE PAS DE CENTIME EN FG SOIT TU FAIR EN AJUSTANT à 5000 POUR à 10000
+
+
+faire de telle sorte que tout les syteme tourne sur la date de l'anne scolaire créer et la pour les paye et tout autre analyse possible
+
+le repport journalier ne doit concerner que l'intervalle de date qui à etre selection sans prendre les autres date et cela doit etre automatique valable pour les mois et et pour semaine et aussi en fonctionne de l'année en cours
+
+corrige bien les mise à jours fait proprement les bonne mise à jours
+
+
+
+

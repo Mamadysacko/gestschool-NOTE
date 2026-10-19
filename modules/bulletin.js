@@ -35,6 +35,7 @@ const Bulletin = (() => {
     .bul .titre { text-align: center; }
     .bul .titre h1 { font-size: 19px; margin: 2px 0 0; text-decoration: underline; letter-spacing: .3px; }
     .bul .titre h2 { font-size: 15px; margin: 2px 0 0; text-decoration: underline; }
+    .bul .titre .st { display: inline-block; margin-top: 2px; font-size: 10px; font-weight: 700; letter-spacing: .6px; padding: 0 6px; border: 1px solid currentColor; border-radius: 3px; } .bul .titre .st.prov { color: #b45309; } .bul .titre .st.def { color: #15803d; }
     .bul .photo-box { width: 28mm; height: 33mm; border: 1.5px solid #000; display: flex; align-items: center; justify-content: center; color: #555; font: 11px Arial, sans-serif; margin-left: auto; overflow: hidden; background: #fff; }
     .bul .photo-box img { width: 100%; height: 100%; object-fit: cover; }
     .bul .ident { font-size: 14px; font-weight: 700; line-height: 1.55; } .bul .ident u { font-weight: 800; }
@@ -70,6 +71,11 @@ const Bulletin = (() => {
     .bul .prov { font-size: 9px; color: var(--c-al); font-weight: 700; }`;
 
   /** HTML complet d'un bulletin pour une inscription et une période */
+  /** Mention du statut des résultats : PROVISOIRES tant que non validés, DÉFINITIFS (avec date) après validation */
+  function statutHtml(insc, id_periode) {
+    const v = DB.getValidationResultats(insc.id_classe, insc.id_annee, id_periode);
+    return v ? `<div class="st def">RÉSULTATS DÉFINITIFS — validés le ${esc(new Date(v.date).toLocaleDateString("fr-FR"))}</div>` : `<div class="st prov">RÉSULTATS PROVISOIRES</div>`;
+  }
   function html(id_inscription, id_periode, dateIso, opts = {}) {
     const sit = DB.getSituationEleve(id_inscription, id_periode);
     if (!sit) return '<div class="bul"><p>Bulletin indisponible.</p></div>';
@@ -113,7 +119,7 @@ const Bulletin = (() => {
         <td style="width:22%">${h.drapeauImg || `${h.drapeau}${md.pays_court ? `<div class="pays">${esc(md.pays_court)}</div>` : ''}`}</td>
       </tr></table>
       <table style="width:100%;margin-top:3px"><tr>
-        <td class="titre"><h1>Bulletin de notes du ${esc(periode.nom)}</h1><h2>Année scolaire ${esc(annee?.annee || '')}</h2></td>
+        <td class="titre"><h1>Bulletin de notes du ${esc(periode.nom)}</h1><h2>Année scolaire ${esc(annee?.annee || '')}</h2>${statutHtml(insc, id_periode)}</td>
         <td rowspan="2" style="width:30mm;vertical-align:top">${md.afficher_photo ? `<div class="photo-box">${eleve.photo ? `<img src="${eleve.photo}" alt="">` : ''}</div>` : ''}</td></tr>
         <tr><td class="ident" style="vertical-align:bottom">
         <u>Matricule</u> : ${esc(eleve.matricule)}<br>

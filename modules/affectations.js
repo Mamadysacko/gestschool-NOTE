@@ -14,7 +14,7 @@ const Affectations = (() => {
   const esc = App.esc;
   const _f = { annee: null, categorie: '', classe: '', q: '' };
 
-  const anneeId = () => { if (!_f.annee) _f.annee = DB.getAnneeActive()?.id || DB.getAnnees()[0]?.id || null; return +_f.annee; };
+  const anneeId = () => { if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; } return +_f.annee; };
   const libelle = c => c.nom + (c.salle ? ' — ' + c.salle : '');
   const par = () => { const u = App.user; return u ? { id: u.id, nom: [u.prenom, u.nom].filter(Boolean).join(' ') || u.utilisateur } : null; };
   const nbNotes = cm => DB.getNotes({ id_classe_matiere: cm.id }).length;

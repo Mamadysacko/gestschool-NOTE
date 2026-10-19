@@ -93,7 +93,7 @@ const Fiches = (() => {
 
   /* ── Sélection ── */
   function anneeId() {
-    if (!_f.annee) _f.annee = DB.getAnneeActive()?.id || DB.getAnnees()[0]?.id || null;
+    if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; }
     return +_f.annee;
   }
   const estPrimaire = cat => !!cat && (/prim/i.test(cat.nom) || +cat.bareme <= 10);
@@ -204,6 +204,13 @@ const Fiches = (() => {
 
     if (doc && doc.mats.length && _f.matiere !== 'all' && !doc.mats.some(m => m.cm.id === +_f.matiere)) { _f.matiere = 'all'; return render(); }
 
+    // fiche pré-remplie avec des notes : document lié aux notes → statut provisoire / définitif
+    let pStat = null;
+    if (_f.prefill && doc) {
+      const per = doc.primaire ? [doc.periode] : DB.getPeriodes(doc.cat.id);
+      pStat = { id_annee: anneeId(), titre: doc.classe.nom + (doc.primaire ? ' — ' + doc.periode.nom : ' — toutes les périodes'), items: per.map(p => ({ id_classe: doc.classe.id, id_periode: p.id })) };
+      setTimeout(() => Statuts.demander(pStat), 150);
+    }
     host.innerHTML = `
       <style>${CSS}
         .fiche-preview { background:#e5e7eb; border-radius:var(--radius,10px); padding:14px; overflow-x:auto; }
@@ -249,6 +256,7 @@ const Fiches = (() => {
                 <button class="btn btn-sm btn-danger" onclick="Fiches.pdf()"><i class="fas fa-file-pdf"></i> PDF</button>
                 <button class="btn btn-sm btn-secondary" onclick="Fiches.excel()"><i class="fas fa-file-excel"></i> Excel</button>
               </div></div></div>
+          ${pStat ? Statuts.barre(pStat) : ''}
           <div class="fiche-preview">${doc.html}</div>`}`;
   }
 

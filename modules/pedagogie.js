@@ -158,13 +158,13 @@ const Pedagogie = (() => {
      SUIVI DES ÉVALUATIONS (verrouillage, avancement de la saisie)
   ════════════════════════════════ */
   function renderEvaluations() {
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const periodes = DB.getPeriodesParNumero();
     if (!annee) { document.getElementById('ped-content').innerHTML = '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire active.</div>'; return; }
     if (!_sel.periode || !DB.getPeriodeById(_sel.periode)) _sel.periode = periodes[0].id;
     const p = +_sel.periode, pNum = DB.getPeriodeById(p).numero;
     const classes = DB.getClasses(annee.id);
-    const canLock = App.hasRole('superadmin', 'directeur');
+    const canLock = DB.peut('notes.rouvrir');
 
     const rows = classes.map(cl => {
       const per = DB.calculerPeriode(cl.id, annee.id, p);
@@ -247,7 +247,7 @@ const Pedagogie = (() => {
   }
 
   function renderNotes() {
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const host = document.getElementById('ped-content');
     if (!annee) { host.innerHTML = '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire active.</div>'; return; }
     const cats = DB.getCategories();
@@ -315,7 +315,7 @@ const Pedagogie = (() => {
 
   function chargerGrille() {
     const host = document.getElementById('note-grid-content');
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     _ctx = null;
     const types = typesSel();
     if (!types.length || !_sel.classe) {
@@ -338,12 +338,14 @@ const Pedagogie = (() => {
     types.forEach(t => {
       evs[t.id] = DB.findEvaluation(classe.id, annee.id, periode.id, t.id);
       maps[t.id] = evs[t.id] ? DB.getNotesMap(evs[t.id].id) : new Map();
-      locked[t.id] = evs[t.id]?.statut === 'verrouillee';
+      locked[t.id] = evs[t.id]?.statut === 'verrouillee' || annee.statut === 'cloturee';          // année clôturée : consultation seule
     });
     _ctx = { classe, cat, types, evs, locked, periode, annee, effectif, cms, bareme: cat.bareme };
     const multi = types.length > 1;
     const lockedTypes = types.filter(t => locked[t.id]);
-    const canUnlock = App.hasRole('superadmin', 'directeur');
+    const canUnlock = DB.peut('notes.rouvrir');
+    const validation = DB.getValidationResultats(classe.id, annee.id, periode.id);          // résultats définitifs : verrou posé par la validation
+    const pRouvrir = encodeURIComponent(JSON.stringify({ id_annee: annee.id, titre: classe.nom + ' — ' + periode.nom, items: [{ id_classe: classe.id, id_periode: periode.id }] }));
 
     // matières complètes (toutes les notes prévues saisies pour tous les élèves) : pastille verte dans les onglets
     const complet = cm => types.every(t => cm.types_prevus?.[t.code] === false || effectif.every(({ inscription }) => maps[t.id].has(cm.id + '|' + inscription.id)));
@@ -357,11 +359,13 @@ const Pedagogie = (() => {
             <span class="chip">${esc(periode.nom)}</span>
             <span class="chip">Notes sur ${cat.bareme}</span>
             <span class="chip">${effectif.length} élève(s)</span>
-            ${lockedTypes.map(t => `<span class="badge badge-red"><i class="fas fa-lock"></i> ${esc(typeCourt(t))} verrouillée</span>`).join('')}
+            ${validation ? `<span class="badge badge-green" title="Validés le ${esc(new Date(validation.date).toLocaleString('fr-FR'))} par ${esc(validation.par?.nom || '')}"><i class="fas fa-lock"></i> Résultats définitifs</span>` : lockedTypes.map(t => `<span class="badge badge-red"><i class="fas fa-lock"></i> ${esc(typeCourt(t))} verrouillée</span>`).join('')}
+            ${annee.statut === 'cloturee' ? '<span class="badge badge-orange"><i class="fas fa-eye"></i> Année clôturée — lecture seule</span>' : ''}
           </div>
           <div class="notes-actions">
             <div class="notes-progress" title="Notes saisies / notes attendues"><div class="progress-bar"><div class="progress-fill blue" id="np-fill" style="width:0"></div></div><span id="np-txt"></span></div>
-            ${canUnlock ? lockedTypes.map(t => `<button class="btn btn-sm btn-warning" onclick="Pedagogie.basculerVerrou(${evs[t.id].id})"><i class="fas fa-unlock"></i> Déverrouiller ${esc(typeCourt(t))}</button>`).join('') : ''}
+            ${validation ? (canUnlock ? `<button class="btn btn-sm btn-warning" onclick="Statuts.rouvrir('${pRouvrir}')"><i class="fas fa-lock-open"></i> Rouvrir les résultats</button>` : '')
+              : canUnlock && annee.statut !== 'cloturee' ? lockedTypes.map(t => `<button class="btn btn-sm btn-warning" onclick="Pedagogie.basculerVerrou(${evs[t.id].id})"><i class="fas fa-unlock"></i> Déverrouiller ${esc(typeCourt(t))}</button>`).join('') : ''}
             ${lockedTypes.length < types.length ? `<button class="btn btn-sm btn-success" onclick="Pedagogie.flushNow(true)"><i class="fas fa-save"></i> Enregistrer</button>` : ''}
           </div>
         </div>

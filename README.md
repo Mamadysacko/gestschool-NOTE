@@ -263,3 +263,10 @@ Pour toute question ou problème :
 - **Rapport statistique** : tableau de la promotion et répartition des moyennes par plages (T, F, %) pour chaque période et pour l'année.
 - **Signatures** : Directeur des études à gauche, Directeur général à droite, option d'approbation (Modèles de documents, modifiable à l'impression).
 - **PDF** : génération page par page, bibliothèques embarquées (dossier `lib/`), fonctionne sans internet.
+
+---
+
+## Documents scolaires (menu « Documents scolaires »)
+
+- **Certificat de scolarité** et **Attestation de niveau** : un seul moteur (`modules/attestations.js`), deux modes — automatique (recherche d'un élève enregistré) et manuel (élève non enregistré, enregistrement en base uniquement sur confirmation).
+- Aperçu A4 portrait, PDF, impression, retour au formulaire (« Modifier »), historique et régénération. En-tête, logo, drapeau, couleurs et responsables viennent de Paramétrage → École et Modèles de documents.

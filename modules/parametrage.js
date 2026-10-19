@@ -365,6 +365,8 @@ const Parametrage = (() => {
           <div class="form-group"><label>En-têtes de tableaux</label><input type="color" class="form-control" id="mo-couleur_entete" value="${App.esc(m.couleur_entete)}" style="height:40px;padding:2px"></div>
           <div class="form-group"><label>Appréciations et avertissements</label><input type="color" class="form-control" id="mo-couleur_alerte" value="${App.esc(m.couleur_alerte)}" style="height:40px;padding:2px"></div>
           <div class="form-group"><label>Couleur d'accent (bandeau du type d'établissement)</label><input type="color" class="form-control" id="mo-couleur" value="${App.esc(m.couleur)}" style="height:40px;padding:2px"></div>
+          <div class="form-group"><label>Titre des certificats et attestations</label><input type="color" class="form-control" id="mo-couleur_titre" value="${App.esc(m.couleur_titre || '#1a3a6b')}" style="height:40px;padding:2px"></div>
+          <div class="form-group"><label>Bordure des certificats et attestations</label><input type="color" class="form-control" id="mo-couleur_bordure" value="${App.esc(m.couleur_bordure || '#1a3a6b')}" style="height:40px;padding:2px"></div>
         </div>
         <div style="display:flex;gap:1.5rem;flex-wrap:wrap;margin-bottom:1rem">${chk('filigrane', 'Logo en filigrane', m.filigrane !== false)} ${chk('afficher_photo', 'Cadre photo de l\'élève', m.afficher_photo !== false)}</div>
 
@@ -385,6 +387,7 @@ const Parametrage = (() => {
       republique: v('republique'), devise_pays: v('devise_pays'), pays_court: v('pays_court'), ville_signature: v('ville_signature'), pied: v('pied'),
       fonction_1: v('fonction_1'), fonction_2: v('fonction_2'), approbateur: document.getElementById('mo-approbateur').value, mention_nb: v('mention_nb'),
       couleur: document.getElementById('mo-couleur').value, couleur_entete: document.getElementById('mo-couleur_entete').value, couleur_alerte: document.getElementById('mo-couleur_alerte').value,
+      couleur_titre: document.getElementById('mo-couleur_titre').value, couleur_bordure: document.getElementById('mo-couleur_bordure').value,
       drapeau: [0, 1, 2].map(i => document.getElementById('mo-dr' + i).value), afficher_drapeau: c('afficher_drapeau'), filigrane: c('filigrane'), afficher_photo: c('afficher_photo'),
       ...(_drapeau !== undefined ? { drapeau_image: _drapeau || '', drapeau_image_init: true } : {}) } });
     _drapeau = undefined;

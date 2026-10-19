@@ -181,6 +181,21 @@
         </div>
       </div>
 
+      <div class="nav-group" id="nav-documents">
+        <div class="nav-group-header" onclick="App.toggleNavGroup('documents')">
+          <div class="nav-group-title"><i class="fas fa-stamp"></i><span>Documents scolaires</span></div>
+          <i class="fas fa-chevron-right nav-arrow"></i>
+        </div>
+        <div class="nav-group-body">
+          <a href="#" class="nav-sub-item" data-module="documents" data-tab="certificat" onclick="App.navigate('documents','certificat')">
+            <i class="fas fa-certificate"></i> Certificat de scolarité
+          </a>
+          <a href="#" class="nav-sub-item" data-module="documents" data-tab="attestation" onclick="App.navigate('documents','attestation')">
+            <i class="fas fa-file-signature"></i> Attestation de niveau
+          </a>
+        </div>
+      </div>
+
       <div class="nav-group" id="nav-resultats">
         <div class="nav-group-header" onclick="App.toggleNavGroup('resultats')">
           <div class="nav-group-title">
@@ -368,23 +383,25 @@
 <!-- ═══════════════════════════════════════════════
      SCRIPTS
 ═══════════════════════════════════════════════ -->
-<script src="data.js?v=2.1"></script>
-<script src="app.js?v=2.1"></script>
-<script src="modules/documents.js?v=2.1"></script>
-<script src="modules/bulletin.js?v=2.1"></script>
-<script src="modules/graphiques.js?v=2.1"></script>
-<script src="modules/rapports.js?v=2.1"></script>
-<script src="modules/aide-data.js?v=2.1"></script>
-<script src="modules/aide.js?v=2.1"></script>
-<script src="modules/scolarite.js?v=2.1"></script>
-<script src="logo.js?v=2.1"></script>
-<script src="drapeau.js?v=2.1"></script>
-<script src="modules/fiches.js?v=2.1"></script>
-<script src="modules/affectations.js?v=2.1"></script>
-<script src="modules/passages.js?v=2.1"></script>
-<script src="modules/pedagogie.js?v=2.1"></script>
-<script src="modules/resultats.js?v=2.1"></script>
-<script src="modules/parametrage.js?v=2.1"></script>
-<script src="modules/administration.js?v=2.1"></script>
+<script src="data.js?v=2.3"></script>
+<script src="app.js?v=2.3"></script>
+<script src="modules/documents.js?v=2.3"></script>
+<script src="modules/bulletin.js?v=2.3"></script>
+<script src="modules/graphiques.js?v=2.3"></script>
+<script src="modules/rapports.js?v=2.3"></script>
+<script src="modules/attestations.js?v=2.3"></script>
+<script src="modules/aide-data.js?v=2.3"></script>
+<script src="modules/aide.js?v=2.3"></script>
+<script src="modules/scolarite.js?v=2.3"></script>
+<script src="logo.js?v=2.3"></script>
+<script src="drapeau.js?v=2.3"></script>
+<script src="modules/fiches.js?v=2.3"></script>
+<script src="modules/affectations.js?v=2.3"></script>
+<script src="modules/passages.js?v=2.3"></script>
+<script src="modules/pedagogie.js?v=2.3"></script>
+<script src="modules/statuts.js?v=2.3"></script>
+<script src="modules/resultats.js?v=2.3"></script>
+<script src="modules/parametrage.js?v=2.3"></script>
+<script src="modules/administration.js?v=2.3"></script>
 </body>
 </html>

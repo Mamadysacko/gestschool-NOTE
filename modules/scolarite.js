@@ -15,7 +15,7 @@ const Scolarite = (() => {
   ════════════════════════════════ */
   function render(tab, subtab) {
     const t = tab || 'eleves';
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const tabs = [
       { id:'eleves',       icon:'fas fa-user-graduate', label:'Élèves' },
       { id:'classes',      icon:'fas fa-chalkboard',    label:'Classes' },
@@ -85,7 +85,7 @@ const Scolarite = (() => {
 
   function renderElevesListe(page = 1) {
     _page.eleves = page;
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const classes = annee ? DB.getClasses(annee.id) : [];
     let eleves = DB.getEleves(1);
     if (_search.eleves) {
@@ -190,7 +190,7 @@ const Scolarite = (() => {
   function renderEleveForm(id) {
     const eleve = id ? DB.getEleveById(id) : null;
     const esc = App.esc;
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const classes = annee ? DB.getClasses(annee.id) : [];
     const insc = eleve && annee ? DB.getInscriptionEleve(eleve.id, annee.id) : null;
     _photo = undefined;
@@ -259,7 +259,15 @@ const Scolarite = (() => {
         <div class="form-section-title">Informations parent / tuteur</div>
         <div class="form-grid" style="margin-bottom:1.25rem;">
           <div class="form-group">
-            <label>Nom du parent</label>
+            <label>Nom du père</label>
+            <input class="form-control" id="ef-pere" value="${esc(eleve?.nom_pere||'')}" />
+          </div>
+          <div class="form-group">
+            <label>Nom de la mère</label>
+            <input class="form-control" id="ef-mere" value="${esc(eleve?.nom_mere||'')}" />
+          </div>
+          <div class="form-group">
+            <label>Parent / tuteur (contact)</label>
             <input class="form-control" id="ef-parent" value="${esc(eleve?.nom_parent||'')}" />
           </div>
           <div class="form-group">
@@ -309,11 +317,13 @@ const Scolarite = (() => {
       lieu_naissance: document.getElementById('ef-lieu').value.trim() || null,
       matricule:      document.getElementById('ef-mat').value.trim() || null,
       nom_parent:     document.getElementById('ef-parent').value.trim() || null,
+      nom_pere:       document.getElementById('ef-pere').value.trim() || null,
+      nom_mere:       document.getElementById('ef-mere').value.trim() || null,
       telephone_parent: document.getElementById('ef-tel').value.trim() || null,
       adresse:        document.getElementById('ef-adresse').value.trim() || null
     };
     if (_photo !== undefined) data.photo = _photo;
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     try {
       let eleve;
       if (id) {
@@ -346,7 +356,7 @@ const Scolarite = (() => {
     const e = DB.getEleveById(id);
     if (!e) return;
     const esc = App.esc;
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const insc  = annee ? DB.getInscriptionEleve(e.id, annee.id) : null;
     const cl    = insc  ? DB.getClasseById(insc.id_classe) : null;
     const cat   = cl ? DB.getCategorieById(cl.id_categorie) : null;
@@ -417,10 +427,17 @@ const Scolarite = (() => {
     'lg');
   }
 
+  /** Ouvre le formulaire de modification (charge les informations de l'élève). Depuis n'importe quel écran : la page Élèves est reconstruite si besoin. */
   function editEleve(id) {
     App.closeModal();
-    document.getElementById('scolarite-content').innerHTML = '';
+    if (!DB.getEleveById(id)) { App.toast('error', 'Élève introuvable', 'Cette fiche n\'existe plus.'); return; }
+    if (App.currentModule !== 'scolarite' || App.currentTab !== 'eleves' || !document.getElementById('scolarite-content')) {
+      App.navigate('scolarite', 'eleves'); setTimeout(() => editEleve(id), 220); return;
+    }
+    renderEleves('liste');                                   // reconstruit l'onglet (conteneur du formulaire)
+    document.querySelectorAll('#scolarite-content .tab-btn').forEach(b => b.classList.remove('active'));
     renderEleveForm(id);
+    document.getElementById('eleve-sub-content')?.scrollIntoView({ block: 'start' });
   }
 
   function archiverEleve(id) {
@@ -460,7 +477,7 @@ const Scolarite = (() => {
   ════════════════════════════════ */
   function renderClasses(subtab) {
     const sub = subtab || 'liste';
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const subTabs = [
       { id:'liste',    label:'Liste',            icon:'fas fa-list' },
       { id:'nouvelle', label:'Nouvelle classe',  icon:'fas fa-plus' },
@@ -480,7 +497,7 @@ const Scolarite = (() => {
   }
 
   function renderClassesListe() {
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const classes = annee ? DB.getClasses(annee.id) : DB.getClasses();
     const categories = DB.getCategories();
     const inscs = annee ? DB.getInscriptions({ id_annee: annee.id }) : [];
@@ -535,7 +552,7 @@ const Scolarite = (() => {
     const cl = id ? DB.getClasseById(id) : null;
     const annees = DB.getAnnees();
     const categories = DB.getCategories();
-    const anneeActive = DB.getAnneeActive();
+    const anneeActive = DB.getAnneeVue();
     document.getElementById('classe-sub-content').innerHTML = `
       <div class="form-card">
         <h3 style="font-size:1.1rem;font-weight:700;margin-bottom:1.5rem;">
@@ -616,7 +633,7 @@ const Scolarite = (() => {
     const cl = DB.getClasseById(id);
     const cat = DB.getCategories().find(c => c.id === cl?.id_categorie);
     const cms = DB.getClasseMatieres(id);
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const inscs = DB.getInscriptions({ id_classe: id, id_annee: annee?.id });
     App.openModal(`Classe : ${cl?.nom}`, `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem;">
@@ -715,7 +732,7 @@ const Scolarite = (() => {
   ════════════════════════════════ */
   function renderInscriptions(subtab) {
     const sub = subtab || 'liste';
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const subTabs = [
       { id:'liste',    label:'En cours',       icon:'fas fa-list' },
       { id:'nouvelle', label:'Nouvelle',        icon:'fas fa-plus' },
@@ -737,7 +754,7 @@ const Scolarite = (() => {
   }
 
   function renderInscriptionsListe() {
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     if (!annee) {
       document.getElementById('insc-sub-content').innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire active.</div>`;
       return;
@@ -805,7 +822,7 @@ const Scolarite = (() => {
       host.innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire ouverte ou en préparation. Impossible d'inscrire.</div>`;
       return;
     }
-    if (!_insc.annee || !annees.some(a => a.id === +_insc.annee)) _insc.annee = (DB.getAnneeActive() || annees[0]).id;
+    if (!_insc.annee || !annees.some(a => a.id === +_insc.annee) || _insc._vue !== DB.getAnneeVue()?.id) { _insc._vue = DB.getAnneeVue()?.id; _insc.annee = (DB.getAnneeVue() || annees[0]).id; }
     const esc = App.esc;
     const eleve = _insc.eleve ? DB.getEleveById(_insc.eleve) : null;
     if (_insc.eleve && !eleve) _insc.eleve = null;
@@ -1044,7 +1061,7 @@ const Scolarite = (() => {
     const iCl = col(h => h.startsWith('classe'));
     const iPh = col(h => h.startsWith('photo'));
     if (iFull < 0 && (iPre < 0 || iNom < 0)) throw new Error('Colonne « Prénom et nom » (ou Prénom + Nom) introuvable.');
-    const annee = DB.getAnneeActive();
+    const annee = DB.getAnneeVue();
     const classes = annee ? DB.getClasses(annee.id) : [];
     const seen = new Set();
     return rows.slice(hi + 1).filter(r => r.some(c => String(c).trim())).map((r, k) => {
