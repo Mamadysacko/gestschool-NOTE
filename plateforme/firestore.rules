@@ -1,0 +1,63 @@
+rules_version = '2';
+
+// Règles Firestore de la plateforme KJS GROUP.
+//  - AUCUNE écriture depuis un navigateur ou une application : toutes les modifications passent par les fonctions
+//    serveur (contrôle des rôles, validation, journal d'audit). Les fonctions utilisent le SDK Admin.
+//  - Lecture réservée aux administrateurs ACTIFS, selon leur rôle. Le rôle est lu dans administrateurs/{uid}
+//    (source de vérité) : la désactivation d'un compte prend effet immédiatement.
+//  - Les applications clientes n'accèdent jamais à Firestore directement : un client ne peut donc ni lire ni
+//    modifier sa licence ou les données d'un autre client.
+//  - Collections internes jamais lisibles : cles (index des empreintes), installations_secretes (jetons), limites.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function compte() {
+      return get(/databases/$(database)/documents/administrateurs/$(request.auth.uid)).data;
+    }
+    function estAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/administrateurs/$(request.auth.uid))
+        && compte().actif == true;
+    }
+    function aRole(roles) {
+      return estAdmin() && compte().role in roles;
+    }
+
+    // Données commerciales et techniques : tous les rôles du portail
+    match /produits/{id}      { allow read: if estAdmin(); allow write: if false; }
+    match /clients/{id}       { allow read: if estAdmin(); allow write: if false; }
+    match /contrats/{id}      { allow read: if estAdmin(); allow write: if false; }
+    match /licences/{id}      { allow read: if estAdmin(); allow write: if false; }
+    match /installations/{id} { allow read: if estAdmin(); allow write: if false; }
+    match /versions/{id}      { allow read: if estAdmin(); allow write: if false; }
+    match /alertes/{id}       { allow read: if estAdmin(); allow write: if false; }
+    match /parametres/{id}    { allow read: if estAdmin(); allow write: if false; }
+
+    // Revenus : direction, commercial, audit
+    match /paiements/{id} {
+      allow read: if aRole(['super_admin', 'commercial', 'lecture']);
+      allow write: if false;
+    }
+    // Événements techniques : pas d'accès commercial
+    match /evenements/{id} {
+      allow read: if aRole(['super_admin', 'gestionnaire_licences', 'support', 'lecture']);
+      allow write: if false;
+    }
+    // Journal d'audit complet : super administrateurs et rôle d'audit (lecture seule). L'historique d'un objet
+    // métier est servi aux autres rôles par la fonction « historique » (entrées filtrées).
+    match /journal/{id} {
+      allow read: if aRole(['super_admin', 'lecture']);
+      allow write: if false;
+    }
+    // Comptes du portail : chacun lit le sien ; les super administrateurs lisent tout
+    match /administrateurs/{uid} {
+      allow read: if request.auth != null && (request.auth.uid == uid || aRole(['super_admin']));
+      allow write: if false;
+    }
+
+    // Tout le reste (cles, installations_secretes, limites…) : aucun accès client
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

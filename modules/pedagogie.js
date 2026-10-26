@@ -10,7 +10,7 @@
 const Pedagogie = (() => {
 
   const esc = App.esc;
-  let _sel = { periode: '', type: '', classe: '', cm: 'all' };    // sélection de la saisie (conservée entre les onglets)
+  let _sel = { periode: '', type: '', classe: '', salle: '', cm: 'all' };    // sélection de la saisie (conservée entre les onglets)
   let _queue = new Map();      // notes en attente d'enregistrement
   let _flushTimer = null;
   let _ctx = null;             // contexte de la grille affichée
@@ -19,19 +19,19 @@ const Pedagogie = (() => {
      ROUTAGE
   ════════════════════════════════ */
   function render(tab, subtab) {
-    const t = tab || 'matieres';
+    const t = ['evaluations', 'notes', 'fiches', 'historique'].includes(tab) ? tab : 'evaluations';
+    // matières et affectations : Paramétrage → Matières et affectations (configuration propre à chaque année)
     const tabs = [
-      { id:'matieres',    icon:'fas fa-atom',     label:'Matières' },
       { id:'evaluations', icon:'fas fa-tasks',    label:'Suivi des évaluations' },
       { id:'notes',       icon:'fas fa-pen-nib',  label:'Saisie des notes' },
-      { id:'affectations',icon:'fas fa-project-diagram', label:'Affectation des matières' },
-      { id:'fiches',      icon:'fas fa-file-signature', label:'Fiches de notes' }
+      { id:'fiches',      icon:'fas fa-file-signature', label:'Fiches de notes' },
+      { id:'historique',  icon:'fas fa-history',  label:'Historique des notes' }
     ];
     document.getElementById('page-content').innerHTML = `
       <div class="page-header">
         <div class="page-header-left">
           <h1><i class="fas fa-book-open" style="color:var(--accent)"></i> Pédagogie</h1>
-          <p>Matières, évaluations et saisie des notes</p>
+          <p>Évaluations, saisie des notes et fiches de notes — année ${App.esc(DB.getAnneeVue()?.annee || '—')}</p>
         </div>
       </div>
       ${App.buildTabs(tabs, t, 'Pedagogie.switchTab')}
@@ -46,12 +46,78 @@ const Pedagogie = (() => {
       b.classList.toggle('active', bTab === tab);
     });
     switch(tab) {
-      case 'matieres':    renderMatieres(subtab); break;
       case 'evaluations': renderEvaluations(); break;
       case 'notes':       renderNotes(); break;
-      case 'affectations':Affectations.render(); break;
       case 'fiches':      Fiches.render(); break;
+      case 'historique':  renderHistoriqueNotes(); break;
     }
+  }
+
+  /* ════════════════════════════════
+     HISTORIQUE DES NOTES — note par note : création, modification (ancienne → nouvelle valeur), suppression, date, auteur, motif.
+     Rien n'est jamais effacé de cet historique ; il se consulte par classe, période, élève ou matière.
+  ════════════════════════════════ */
+  let _hn = { classe: '', periode: '', q: '', action: '', page: 1 };
+  const LIB_ACTION = { creation: ['green', 'saisie'], modification: ['orange', 'modification'], suppression: ['red', 'suppression'] };
+  function lignesHistorique() {
+    const annee = DB.getAnneeVue(); if (!annee) return [];
+    const q = String(_hn.q || '').toLowerCase();
+    return DB.getHistoriqueNotes({ id_annee: annee.id, id_classe: _hn.classe || undefined, id_periode: _hn.periode || undefined, limite: 20000 })
+      .filter(h => (!_hn.action || h.action === _hn.action) && (!q || [h.eleve?.prenom + ' ' + h.eleve?.nom, h.eleve?.nom + ' ' + h.eleve?.prenom, h.eleve?.matricule, h.matiere, h.par].some(t => String(t || '').toLowerCase().includes(q))));
+  }
+  function renderHistoriqueNotes() {
+    const host = document.getElementById('ped-content'), annee = DB.getAnneeVue();
+    if (!annee) { host.innerHTML = '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire.</div>'; return; }
+    const classes = DB.getClasses(annee.id).slice().sort((a, b) => (a.ordre || 0) - (b.ordre || 0) || a.nom.localeCompare(b.nom, 'fr', { numeric: true }));
+    if (_hn.classe && !classes.some(c => c.id === +_hn.classe)) { _hn.classe = ''; _hn.periode = ''; }
+    const cl = _hn.classe ? DB.getClasseById(+_hn.classe) : null, periodes = cl ? DB.getPeriodes(cl.id_categorie) : [];
+    if (_hn.periode && !periodes.some(p => p.id === +_hn.periode)) _hn.periode = '';
+    const l = lignesHistorique(), nb = k => l.filter(h => h.action === k).length;
+    const pg = App.paginate(l, _hn.page, 25);
+    const fmtN = v => v === null || v === undefined ? '<span style="color:var(--text-muted)">—</span>' : String(v).replace('.', ',');
+    host.innerHTML = `
+      <div class="stats-grid" style="margin-bottom:1rem">
+        ${[['fa-history', 'blue', l.length, 'Opérations', ''], ['fa-plus-circle', 'green', nb('creation'), 'Saisies', 'creation'], ['fa-edit', 'orange', nb('modification'), 'Modifications', 'modification'], ['fa-trash', 'red', nb('suppression'), 'Suppressions', 'suppression']]
+          .map(([ico, c, v, lib, k]) => `<div class="stat-card" style="cursor:pointer" onclick="Pedagogie.filtreHistorique('action','${k}')" title="Filtrer"><div class="stat-icon ${c}"><i class="fas ${ico}"></i></div><div class="stat-info"><div class="stat-value">${v}</div><div class="stat-label">${lib}</div></div></div>`).join('')}
+      </div>
+      <div class="table-container">
+        <div class="table-toolbar">
+          <div class="table-toolbar-left" style="flex-wrap:wrap">
+            <div class="search-box"><i class="fas fa-search"></i><input type="text" id="hn-q" placeholder="Élève, matricule, matière, auteur…" value="${esc(_hn.q)}" oninput="Pedagogie.filtreHistorique('q', this.value)"></div>
+            <select class="filter-select" onchange="Pedagogie.filtreHistorique('classe', this.value)"><option value="">Toutes les classes</option>${classes.map(c => `<option value="${c.id}" ${+_hn.classe === c.id ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select>
+            ${cl ? `<select class="filter-select" onchange="Pedagogie.filtreHistorique('periode', this.value)"><option value="">Toutes les périodes</option>${periodes.map(p => `<option value="${p.id}" ${+_hn.periode === p.id ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}</select>` : ''}
+            <select class="filter-select" onchange="Pedagogie.filtreHistorique('action', this.value)"><option value="">Toutes les opérations</option>${Object.entries(LIB_ACTION).map(([k, [, t]]) => `<option value="${k}" ${_hn.action === k ? 'selected' : ''}>${t}</option>`).join('')}</select>
+          </div>
+          <div class="table-toolbar-right">${DB.peut('notes.exporter') ? `<button class="btn btn-sm btn-secondary" onclick="Pedagogie.exporterHistorique()"><i class="fas fa-file-csv"></i> CSV</button>` : ''}</div>
+        </div>
+        ${App.buildTable([
+          { label: 'Date', render: h => `<small>${App.formatDate(h.date, true)}</small>` },
+          { label: 'Élève', render: h => { const i = DB.getInscriptionById(h.id_inscription), c = i ? DB.getClasseById(i.id_classe) : null;
+              return `<strong>${esc(h.eleve ? h.eleve.prenom + ' ' + String(h.eleve.nom).toUpperCase() : '?')}</strong><br><small style="color:var(--text-muted)">${esc(h.eleve?.matricule || '')}${c ? ' · ' + esc(c.nom) : ''}</small>`; } },
+          { label: 'Matière', render: h => `${esc(h.matiere)}<br><small style="color:var(--text-muted)">${esc(h.type)} · ${esc(DB.getPeriodeById(h.id_periode)?.nom || '')}</small>` },
+          { label: 'Opération', render: h => `<span class="badge badge-${LIB_ACTION[h.action][0]}">${LIB_ACTION[h.action][1]}</span>` },
+          { label: 'Avant → après', render: h => `<strong>${fmtN(h.avant)}</strong> <i class="fas fa-arrow-right" style="color:var(--text-muted);font-size:.75rem"></i> <strong>${fmtN(h.apres)}</strong>` },
+          { label: 'Par', render: h => esc(h.par) },
+          { label: 'Motif', render: h => esc(h.motif || '—') }
+        ], pg.items, 'Aucune opération sur les notes pour ces filtres.')}
+        <div class="table-footer"><span>${pg.total} opération(s)</span>${App.buildPagination(pg.page, pg.pages, 'Pedagogie.pageHistorique')}</div>
+      </div>
+      <p class="form-hint" style="margin-top:.6rem"><i class="fas fa-shield-alt"></i> Chaque saisie, modification ou suppression de note est enregistrée automatiquement avec sa date et son auteur ; cet historique ne peut pas être modifié depuis l'application.</p>`;
+  }
+  let _thn = null;
+  function filtreHistorique(k, v) {
+    _hn[k] = v; _hn.page = 1; if (k === 'classe') _hn.periode = '';
+    if (k !== 'q') return renderHistoriqueNotes();
+    clearTimeout(_thn); _thn = setTimeout(() => { renderHistoriqueNotes(); const i = document.getElementById('hn-q'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 200);
+  }
+  function pageHistorique(p) { _hn.page = p; renderHistoriqueNotes(); }
+  function voirHistorique(id_classe, id_periode) { _hn = { classe: id_classe || '', periode: id_periode || '', q: '', action: '', page: 1 }; App.navigate('pedagogie', 'historique'); }
+  function exporterHistorique() {
+    if (!App.autoriser('notes.exporter')) return;
+    const l = lignesHistorique();
+    DB.exportCSV(l.map(h => ({ date: h.date, matricule: h.eleve?.matricule || '', eleve: h.eleve ? h.eleve.prenom + ' ' + h.eleve.nom : '', matiere: h.matiere, type: h.type, periode: DB.getPeriodeById(h.id_periode)?.nom || '',
+      operation: h.action, avant: h.avant ?? '', apres: h.apres ?? '', par: h.par, motif: h.motif })), 'historique_notes_' + (DB.getAnneeVue()?.annee || ''));
+    App.toast('success', 'Export CSV', l.length + ' opération(s).');
   }
 
   /* ════════════════════════════════
@@ -74,19 +140,20 @@ const Pedagogie = (() => {
   }
 
   function renderMatieresList() {
-    const matieres = DB.getMatieres();
+    const matieres = DB.getMatieres().slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
     const cms = DB.getClasseMatieres();
     const classes = DB.getClasses();
+    const gerer = DB.peut('matieres.gerer') && !DB.consultationSeule();
     document.getElementById('mat-content').innerHTML = `
       <div class="table-container">
         <div class="table-toolbar">
-          <span style="font-size:.82rem;color:var(--text-muted)">${matieres.length} matière(s) — les coefficients se définissent par classe (Scolarité → Classes → <i class="fas fa-book"></i>)</span>
-          <button class="btn btn-primary btn-sm" onclick="Pedagogie.matiereSubTab('nouvelle')">
+          <span style="font-size:.82rem;color:var(--text-muted)">${matieres.length} matière(s) en ${esc(DB.getAnneeVue()?.annee || '')} — les coefficients se définissent par classe (onglet « Affectation aux classes »)</span>
+          ${gerer ? `<button class="btn btn-primary btn-sm" onclick="Pedagogie.matiereSubTab('nouvelle')">
             <i class="fas fa-plus"></i> Nouvelle matière
-          </button>
+          </button>` : ''}
         </div>
         ${App.buildTable([
-          { label:'Matière', render: m => `<strong><i class="fas fa-atom" style="color:var(--accent);margin-right:.4rem;"></i>${esc(m.nom)}</strong>` },
+          { label:'Matière', render: m => `<strong><i class="fas fa-atom" style="color:var(--accent);margin-right:.4rem;"></i>${esc(m.nom)}</strong>${m.code ? ` <span class="badge badge-gray">${esc(m.code)}</span>` : ''}` },
           { label:'Classes concernées', render: m => {
             const noms = cms.filter(cm => cm.id_matiere === m.id).map(cm => {
               const c = classes.find(x => x.id === cm.id_classe);
@@ -94,11 +161,11 @@ const Pedagogie = (() => {
             }).filter(Boolean);
             return noms.length ? `<span style="font-size:.78rem;color:var(--text-secondary)">${noms.slice(0, 4).join(', ')}${noms.length > 4 ? ` … +${noms.length - 4}` : ''}</span>` : '<span class="badge badge-gray">non affectée</span>';
           }},
-          { label:'Actions', render: m => `
+          { label:'Actions', render: m => gerer ? `
             <div class="table-actions">
               <button class="btn btn-sm btn-ghost" onclick="Pedagogie.editMatiere(${m.id})"><i class="fas fa-edit"></i></button>
               <button class="btn btn-sm btn-ghost" style="color:var(--danger)" onclick="Pedagogie.supprimerMatiere(${m.id})"><i class="fas fa-trash"></i></button>
-            </div>` }
+            </div>` : '' }
         ], matieres, 'Aucune matière')}
       </div>`;
   }
@@ -116,8 +183,12 @@ const Pedagogie = (() => {
             <input class="form-control" id="mf-nom" value="${esc(m?.nom||'')}" placeholder="Ex: Mathématiques" />
           </div>
           <div class="form-group">
-            <label>Coefficient</label>
-            <div class="form-hint" style="padding:.55rem .75rem;background:var(--bg);border-radius:var(--radius-sm)"><i class="fas fa-info-circle"></i> Défini lors de l'<strong>affectation de la matière à une classe</strong> (Pédagogie → Affectation des matières). Il peut varier d'une classe à l'autre.</div>
+            <label>Code (facultatif)</label>
+            <input class="form-control" id="mf-code" value="${esc(m?.code||'')}" placeholder="Ex: MATH" maxlength="12" />
+            <span class="form-hint">Unique dans l'année ; conservé lors de la reconduction.</span>
+          </div>
+          <div class="form-group form-full">
+            <div class="form-hint" style="padding:.55rem .75rem;background:var(--bg);border-radius:var(--radius-sm)"><i class="fas fa-info-circle"></i> Matière de l'année <strong>${esc((m ? DB.getAnneeById(m.id_annee) : DB.getAnneeVue())?.annee || '')}</strong>. Le coefficient est défini lors de l'<strong>affectation de la matière à une classe</strong> (onglet « Affectation aux classes ») et peut varier d'une classe à l'autre.</div>
           </div>
         </div>
         <div class="form-actions">
@@ -129,14 +200,15 @@ const Pedagogie = (() => {
 
   function saveMatiere(id) {
     const nom  = document.getElementById('mf-nom').value.trim();
+    const code = document.getElementById('mf-code').value.trim();
     if (!nom) { App.toast('error', 'Champ requis', 'Le nom est obligatoire.'); return; }
     try {
       if (id) {
-        DB.updateMatiere(id, { nom });
+        DB.updateMatiere(id, { nom, code });
         App.logAction('UPDATE', 'MATIERE', `Modification matière : ${nom}`);
         App.toast('success', 'Matière mise à jour');
       } else {
-        DB.createMatiere({ nom });
+        DB.createMatiere({ nom, code });
         App.logAction('CREATE', 'MATIERE', `Création matière : ${nom}`);
         App.toast('success', 'Matière créée');
       }
@@ -159,9 +231,13 @@ const Pedagogie = (() => {
   ════════════════════════════════ */
   function renderEvaluations() {
     const annee = DB.getAnneeVue();
-    const periodes = DB.getPeriodesParNumero();
     if (!annee) { document.getElementById('ped-content').innerHTML = '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire active.</div>'; return; }
-    if (!_sel.periode || !DB.getPeriodeById(_sel.periode)) _sel.periode = periodes[0].id;
+    const periodes = DB.getPeriodesParNumero(null, annee.id);
+    if (!periodes.length) { document.getElementById('ped-content').innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune période n'est configurée pour ${esc(annee.annee)} (Paramétrage → Périodes).</div>`; return; }
+    if (!_sel.periode || DB.getPeriodeById(_sel.periode)?.id_annee !== annee.id) {                // période d'une autre année : même numéro dans l'année affichée
+      const num = DB.getPeriodeById(_sel.periode)?.numero;
+      _sel.periode = (periodes.find(x => x.numero === num) || periodes[0]).id;
+    }
     const p = +_sel.periode, pNum = DB.getPeriodeById(p).numero;
     const classes = DB.getClasses(annee.id);
     const canLock = DB.peut('notes.rouvrir');
@@ -250,10 +326,13 @@ const Pedagogie = (() => {
     const annee = DB.getAnneeVue();
     const host = document.getElementById('ped-content');
     if (!annee) { host.innerHTML = '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune année scolaire active.</div>'; return; }
-    const cats = DB.getCategories();
+    const cats = DB.getCategories(annee.id);
+    // sélection d'une autre année (type d'évaluation d'un niveau d'une autre année) : remise à zéro
+    if (_sel.type && !cats.some(c => c.id === typesSel()[0]?.id_categorie)) { _sel.type = ''; _sel.classe = ''; _sel.cm = 'all'; }
     // périodes applicables à la catégorie du type d'évaluation choisi (trimestres au primaire, semestres au collège / lycée)
     const catSel = typesSel()[0]?.id_categorie || null;
-    const periodes = DB.getPeriodes(catSel);
+    const periodes = DB.getPeriodes(catSel, annee.id);
+    if (!periodes.length) { host.innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i> Aucune période n'est configurée pour ${esc(annee.annee)} (Paramétrage → Périodes).</div>`; return; }
     if (!_sel.periode || !periodes.some(p => p.id === +_sel.periode)) {
       const num = DB.getPeriodeById(_sel.periode)?.numero;
       _sel.periode = (periodes.find(p => p.numero === num) || periodes[0]).id;
@@ -266,6 +345,8 @@ const Pedagogie = (() => {
     const types = typesSel();
     const classes = types.length ? DB.getClasses(annee.id).filter(c => c.id_categorie === types[0].id_categorie) : [];
     if (_sel.classe && !classes.some(c => c.id === +_sel.classe)) { _sel.classe = ''; _sel.cm = 'all'; }
+    const salles = _sel.classe ? DB.getSalles({ id_classe: +_sel.classe }) : [];
+    if (_sel.salle && _sel.salle !== 'aucune' && !salles.some(x => x.id === +_sel.salle)) _sel.salle = '';
     const cms = _sel.classe ? DB.getClasseMatieres(+_sel.classe) : [];
     if (_sel.cm !== 'all' && !cms.some(c => c.id === +_sel.cm)) _sel.cm = cms[0]?.id ?? 'all';
 
@@ -293,6 +374,8 @@ const Pedagogie = (() => {
               <option value="">${types.length ? '— Choisir une classe —' : '— d\'abord le type —'}</option>
               ${classes.map(c => `<option value="${c.id}" ${c.id === +_sel.classe ? 'selected' : ''}>${esc(c.nom)} (${DB.getEffectif(c.id, annee.id).length} élèves)</option>`).join('')}
             </select></div>
+          ${salles.length ? `<div class="form-group" style="margin:0"><div class="step">Salle</div>
+            <select class="form-control" onchange="Pedagogie.choisir('salle', this.value)">${App.optionsSalles(annee.id, +_sel.classe, _sel.salle)}</select></div>` : ''}
           <div class="form-group" style="margin:0"><div class="step">4 · Matière</div>
             <select class="form-control" ${cms.length ? '' : 'disabled'} onchange="Pedagogie.choisir('cm', this.value)">
               <option value="all">Toutes les matières (${cms.length}) — grille large</option>
@@ -307,7 +390,8 @@ const Pedagogie = (() => {
   function choisir(key, val) {
     flushNow();
     if (key === 'type') { _sel.type = /^cat/.test(val) ? val : (val ? +val : ''); _sel.classe = ''; _sel.cm = 'all'; }
-    else if (key === 'classe') { _sel.classe = val ? +val : ''; _sel.cm = val ? (DB.getClasseMatieres(+val)[0]?.id ?? 'all') : 'all'; }
+    else if (key === 'classe') { _sel.classe = val ? +val : ''; _sel.salle = ''; _sel.cm = val ? (DB.getClasseMatieres(+val)[0]?.id ?? 'all') : 'all'; }
+    else if (key === 'salle') _sel.salle = val;
     else if (key === 'cm') _sel.cm = val === 'all' ? 'all' : +val;
     else _sel[key] = +val;
     renderNotes();
@@ -327,12 +411,13 @@ const Pedagogie = (() => {
     const classe = DB.getClasseById(_sel.classe);
     const cat = DB.getCategorieById(classe.id_categorie);
     const periode = DB.getPeriodeById(_sel.periode);
-    const effectif = DB.getEffectif(classe.id, annee.id);
+    const effectif = DB.getEffectif(classe.id, annee.id, _sel.salle || undefined);
+    const salleSel = _sel.salle && _sel.salle !== 'aucune' ? DB.getSalleById(+_sel.salle) : null;
     const allCms = DB.getClasseMatieres(classe.id).map(cm => ({ ...cm, nom: DB.getMatiereById(cm.id_matiere)?.nom || '?' }));
     const cms = _sel.cm === 'all' ? allCms : allCms.filter(c => c.id === +_sel.cm);
 
-    if (!allCms.length) { host.innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-circle"></i> Aucune matière n'est affectée à <strong>${esc(classe.nom)}</strong>. <a href="#" onclick="App.navigate('scolarite','classes');return false" style="text-decoration:underline">Affecter des matières</a>.</div>`; return; }
-    if (!effectif.length) { host.innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-circle"></i> Aucun élève inscrit dans <strong>${esc(classe.nom)}</strong>.</div>`; return; }
+    if (!allCms.length) { host.innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-circle"></i> Aucune matière n'est affectée à <strong>${esc(classe.nom)}</strong>. <a href="#" onclick="App.navigate('parametrage','matieres','affectations');return false" style="text-decoration:underline">Affecter des matières</a>.</div>`; return; }
+    if (!effectif.length) { host.innerHTML = `<div class="alert alert-warning"><i class="fas fa-exclamation-circle"></i> Aucun élève inscrit dans <strong>${esc(classe.nom)}${salleSel ? ' — ' + esc(salleSel.nom) : _sel.salle === 'aucune' ? ' (sans salle)' : ''}</strong>.</div>`; return; }
 
     const evs = {}, maps = {}, locked = {};
     types.forEach(t => {
@@ -354,7 +439,7 @@ const Pedagogie = (() => {
       <div class="card notes-card">
         <div class="notes-head">
           <div class="notes-title">
-            <h3>${esc(classe.nom)}</h3>
+            <h3>${esc(classe.nom)}${salleSel ? ' — ' + esc(salleSel.nom) : ''}</h3>
             <span class="chip">${multi ? types.map(typeCourt).join(' + ') : esc(types[0].nom)}</span>
             <span class="chip">${esc(periode.nom)}</span>
             <span class="chip">Notes sur ${cat.bareme}</span>
@@ -366,6 +451,7 @@ const Pedagogie = (() => {
             <div class="notes-progress" title="Notes saisies / notes attendues"><div class="progress-bar"><div class="progress-fill blue" id="np-fill" style="width:0"></div></div><span id="np-txt"></span></div>
             ${validation ? (canUnlock ? `<button class="btn btn-sm btn-warning" onclick="Statuts.rouvrir('${pRouvrir}')"><i class="fas fa-lock-open"></i> Rouvrir les résultats</button>` : '')
               : canUnlock && annee.statut !== 'cloturee' ? lockedTypes.map(t => `<button class="btn btn-sm btn-warning" onclick="Pedagogie.basculerVerrou(${evs[t.id].id})"><i class="fas fa-unlock"></i> Déverrouiller ${esc(typeCourt(t))}</button>`).join('') : ''}
+            <button class="btn btn-sm btn-ghost" title="Historique des notes de cette classe pour la période" onclick="Pedagogie.voirHistorique(${classe.id}, ${periode.id})"><i class="fas fa-history"></i> Historique</button>
             ${lockedTypes.length < types.length ? `<button class="btn btn-sm btn-success" onclick="Pedagogie.flushNow(true)"><i class="fas fa-save"></i> Enregistrer</button>` : ''}
           </div>
         </div>
@@ -519,9 +605,9 @@ const Pedagogie = (() => {
     if (txt) txt.textContent = saisi + ' / ' + attendu;
   }
 
-  return {
+  return { filtreHistorique, pageHistorique, voirHistorique, exporterHistorique,
     render, switchTab,
-    matiereSubTab, saveMatiere, editMatiere, supprimerMatiere,
+    renderMatieres, matiereSubTab, saveMatiere, editMatiere, supprimerMatiere,
     setPeriodeSuivi, basculerVerrou, saisir,
     choisir, surSaisie, surChangement, surTouche, flushNow, recharger
   };

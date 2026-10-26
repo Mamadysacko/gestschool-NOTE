@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Guide des procédures — GEST SCHOOL</title>
+<link rel="icon" type="image/png" href="assets/gest-school-embleme-32.png" />
+<style>
+  :root { --bleu:#1e3a5f; --bleu2:#132843; --accent:#2563eb; --vert:#15803d; --orange:#b45309; --rouge:#b91c1c; --fond:#f4f6fa; --carte:#fff; --bord:#e2e8f0; --texte:#0f172a; --gris:#5b6b80; }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font-family:'Segoe UI', system-ui, sans-serif; background:var(--fond); color:var(--texte); line-height:1.6; font-size:15.5px; }
+  header { background:linear-gradient(135deg, var(--bleu2), var(--bleu)); color:#fff; padding:28px 32px; }
+  header h1 { margin:0 0 6px; font-size:26px; } header p { margin:0; opacity:.88; }
+  header .actions { margin-top:14px; display:flex; gap:10px; flex-wrap:wrap; }
+  header a, header button { background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.3); border-radius:8px; padding:8px 14px; font:inherit; font-weight:600; text-decoration:none; cursor:pointer; }
+  .page { display:grid; grid-template-columns:270px 1fr; gap:24px; max-width:1240px; margin:0 auto; padding:24px 16px 60px; }
+  nav.sommaire { position:sticky; top:16px; align-self:start; background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:14px 16px; max-height:calc(100vh - 32px); overflow:auto; font-size:14px; }
+  nav.sommaire strong { display:block; margin-bottom:6px; color:var(--gris); font-size:12px; letter-spacing:.06em; text-transform:uppercase; }
+  nav.sommaire a { display:block; color:var(--texte); text-decoration:none; padding:4px 6px; border-radius:6px; }
+  nav.sommaire a:hover { background:var(--fond); color:var(--accent); }
+  nav.sommaire a.sous { padding-left:18px; color:var(--gris); font-size:13.5px; }
+  section { background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:6px 24px 18px; margin-bottom:18px; }
+  h2 { font-size:21px; color:var(--bleu); border-bottom:2px solid var(--bord); padding-bottom:8px; margin:16px 0 12px; }
+  h3 { font-size:17px; margin:20px 0 6px; color:var(--bleu2); }
+  .chemin { display:inline-block; background:#eef2ff; color:#3730a3; border-radius:6px; padding:2px 9px; font-size:13.5px; font-weight:600; margin:2px 0 6px; }
+  ol.etapes { margin:6px 0 8px; padding-left:22px; } ol.etapes li { margin:4px 0; }
+  .resultat { border-left:4px solid var(--vert); background:#f0fdf4; padding:8px 12px; border-radius:0 8px 8px 0; margin:8px 0; font-size:14.5px; }
+  .astuce { border-left:4px solid var(--accent); background:#eff6ff; padding:8px 12px; border-radius:0 8px 8px 0; margin:8px 0; font-size:14.5px; }
+  .attention { border-left:4px solid var(--orange); background:#fffbeb; padding:8px 12px; border-radius:0 8px 8px 0; margin:8px 0; font-size:14.5px; }
+  .resultat::before { content:'✔ Résultat : '; font-weight:700; color:var(--vert); }
+  .astuce::before { content:'💡 Astuce : '; font-weight:700; color:var(--accent); }
+  .attention::before { content:'⚠ Attention : '; font-weight:700; color:var(--orange); }
+  table { width:100%; border-collapse:collapse; margin:8px 0 12px; font-size:14.5px; }
+  th, td { border:1px solid var(--bord); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:#f8fafc; }
+  kbd { background:#f1f5f9; border:1px solid #cbd5e1; border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:13px; }
+  .bouton { display:inline-block; background:#e0e7ff; color:#1e3a8a; border-radius:5px; padding:0 7px; font-weight:600; font-size:14px; white-space:nowrap; }
+  .grille { display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); gap:10px; margin:8px 0; }
+  .grille div { border:1px solid var(--bord); border-radius:10px; padding:10px 12px; background:#fafbfd; font-size:14.5px; }
+  .grille b { display:block; color:var(--bleu); }
+  .calendrier td:first-child { white-space:nowrap; font-weight:700; color:var(--bleu); }
+  footer { text-align:center; color:var(--gris); font-size:13px; padding:10px; }
+  @media (max-width: 900px) { .page { grid-template-columns:1fr; } nav.sommaire { position:static; max-height:none; } section { padding:6px 16px 16px; } }
+  @media print { header .actions, nav.sommaire { display:none; } .page { display:block; padding:0; } section { break-inside:avoid-page; border:0; padding:0 0 10px; } body { background:#fff; font-size:12.5px; } header { -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
+</style>
+</head>
+<body>
+<header>
+  <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap"><img src="assets/gest-school-logo-petit.png" alt="GEST SCHOOL" style="height:74px;border-radius:12px;background:#fff;padding:4px">
+  <div><h1>Guide des procédures</h1>
+  <p>GEST SCHOOL — toutes les manipulations, pas à pas, de la première mise en service à la fin de l'année scolaire.</p></div></div>
+  <div class="actions">
+    <a href="index.html">↩ Ouvrir l'application</a>
+    <a href="TEST-APPLICATION.html">🧪 Tester l'application</a>
+    <button onclick="window.print()">🖨 Imprimer ce guide</button>
+  </div>
+</header>
+
+<div class="page">
+<nav class="sommaire">
+  <strong>Sommaire</strong>
+  <a href="#demarrer">1. Démarrer</a>
+  <a href="#ecran">2. Comprendre l'écran</a>
+  <a href="#calendrier">3. Calendrier de l'année</a>
+  <a href="#installation">4. Préparer une année scolaire</a>
+  <a class="sous" href="#ecole">Établissement</a>
+  <a class="sous" href="#annee">Nouvelle année et reconduction</a>
+  <a class="sous" href="#niveaux">Catégories, périodes, types</a>
+  <a class="sous" href="#classes">Classes, progression et succession</a>
+  <a class="sous" href="#salles">Salles</a>
+  <a class="sous" href="#matieres">Matières et coefficients</a>
+  <a href="#eleves">5. Élèves et inscriptions</a>
+  <a href="#notes">6. Notes et évaluations</a>
+  <a class="sous" href="#fiches">Fiches de notes et signatures</a>
+  <a href="#resultats">7. Bulletins et résultats</a>
+  <a class="sous" href="#config-bulletins">Configuration des bulletins</a>
+  <a class="sous" href="#absences">Absences</a>
+  <a class="sous" href="#definitifs">Résultats définitifs</a>
+  <a href="#reinscription">8. Fin d'année et réinscription</a>
+  <a href="#documents">9. Certificats et attestations</a>
+  <a href="#utilisateurs">10. Utilisateurs et sécurité</a>
+  <a href="#apparence">11. Apparence de l'application</a>
+  <a href="#sauvegardes">12. Sauvegardes</a>
+  <a href="#tester">13. Tester l'application</a>
+  <a href="#faq">14. Questions fréquentes</a>
+</nav>
+
+<main>
+<!-- ════════════════════════════════════════════ -->
+<section id="demarrer">
+  <h2>1. Démarrer</h2>
+  <h3>Ouvrir l'application</h3>
+  <ol class="etapes">
+    <li>Ouvrez le dossier de GEST SCHOOL et double-cliquez sur <b>index.html</b>. Utilisez <b>Google Chrome</b> ou <b>Microsoft Edge</b>.</li>
+    <li>Saisissez votre identifiant et votre mot de passe, puis <span class="bouton">Se connecter</span>.</li>
+  </ol>
+  <h3 id="premiere">Première mise en service</h3>
+  <p>GEST SCHOOL est livré <b>vierge</b> : aucun élève, aucune classe, aucune année, aucun compte ordinaire. Seul le compte <b>Super Administrateur</b> (identifiant et mot de passe remis avec la licence) existe.</p>
+  <ol class="etapes">
+    <li>Connectez-vous avec le compte Super Administrateur : l'<b>assistant de configuration</b> s'ouvre automatiquement.</li>
+    <li><b>Établissement</b> : nom officiel, sigle, logo, adresse, contacts, responsables.</li>
+    <li><b>Année scolaire</b> : libellé, dates, <b>clé de licence</b> (fournie avec GEST SCHOOL) et niveaux d'enseignement (primaire, collège, lycée — modifiables ensuite).</li>
+    <li><b>Classes</b> : saisie rapide des classes de chaque niveau (facultatif).</li>
+    <li><span class="bouton">Terminer la configuration</span>. Vous pouvez reprendre l'assistant plus tard (tableau de bord ou Paramétrage → École).</li>
+  </ol>
+  <div class="attention">Créez ensuite les comptes de votre équipe (Administration → Utilisateurs) : seul le Super Administrateur crée les comptes et attribue les droits. Changez votre mot de passe : menu utilisateur → <span class="bouton">Mon compte</span>.</div>
+
+  <h3>Protéger ses données : lier le fichier database.txt</h3>
+  <p>Les données sont enregistrées automatiquement dans le navigateur. Pour en garder aussi une copie sur l'ordinateur :</p>
+  <ol class="etapes">
+    <li>Cliquez sur le badge jaune <span class="bouton">localStorage</span> en haut de l'écran (ou sur <span class="bouton">Lier le fichier</span> dans le bandeau jaune).</li>
+    <li>Choisissez le fichier <b>database.txt</b> du dossier de l'application (ou créez-le), puis acceptez l'autorisation demandée.</li>
+  </ol>
+  <div class="resultat">le badge devient vert « database.txt ✓ » : chaque modification est recopiée dans le fichier.</div>
+  <div class="astuce">au démarrage suivant, si le navigateur redemande l'autorisation, cliquez n'importe où dans la page puis acceptez.</div>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="ecran">
+  <h2>2. Comprendre l'écran</h2>
+  <div class="grille">
+    <div><b>Menu de gauche</b>Les grandes rubriques : Scolarité, Pédagogie, Documents, Résultats, Paramétrage, Administration. Seules les rubriques autorisées par votre rôle s'affichent.</div>
+    <div><b>Sélecteur d'année (en haut)</b>Toute l'application affiche l'année choisie : classes, notes, bulletins, statistiques. Changez d'année ici.</div>
+    <div><b>Bandeaux de couleur</b>Bleu : année « en préparation » (modifiable). Orange : année clôturée (consultation seule).</div>
+    <div><b>Mise en route (tableau de bord)</b>Liste des étapes restantes de l'année, avec un bouton <span class="bouton">Faire</span> qui ouvre directement le bon écran.</div>
+    <div><b>Aide (touche F1)</b>Le bouton <span class="bouton">?</span> ou <kbd>F1</kbd> ouvre l'aide de la page en cours ; le Centre d'aide explique chaque écran.</div>
+    <div><b>Menu utilisateur</b>Mon compte (profil, mot de passe), Guide des procédures, Tester l'application, Déconnexion.</div>
+  </div>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="calendrier">
+  <h2>3. Calendrier de l'année : ce qu'il faut faire, et quand</h2>
+  <table class="calendrier">
+    <tr><th>Moment</th><th>Procédure</th><th>Section</th></tr>
+    <tr><td>Avant la rentrée</td><td>Créer la nouvelle année en reconduisant la configuration ; vérifier classes, matières, coefficients, classes d'examen</td><td><a href="#installation">4</a></td></tr>
+    <tr><td>Rentrée</td><td>Réinscrire les anciens élèves, admettre les nouveaux, ouvrir la nouvelle année</td><td><a href="#reinscription">8</a> · <a href="#eleves">5</a></td></tr>
+    <tr><td>Chaque période</td><td>Imprimer les fiches de notes, saisir les notes, verrouiller les évaluations</td><td><a href="#notes">6</a></td></tr>
+    <tr><td>Fin de période</td><td>Saisir les absences, valider les résultats définitifs, imprimer bulletins et rapports</td><td><a href="#resultats">7</a></td></tr>
+    <tr><td>Fin d'année</td><td>Bulletins annuels, décisions (passage, redoublement, examen), clôture de l'année</td><td><a href="#reinscription">8</a></td></tr>
+    <tr><td>Chaque semaine</td><td>Créer une sauvegarde</td><td><a href="#sauvegardes">12</a></td></tr>
+  </table>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="installation">
+  <h2>4. Préparer une année scolaire</h2>
+  <p>Suivez cet ordre : chaque étape utilise la précédente. Toute la configuration (classes, matières, catégories, périodes) appartient à <b>une</b> année : modifier une année ne touche jamais les autres.</p>
+
+  <h3 id="ecole">4.1 Renseigner l'établissement (une seule fois)</h3>
+  <span class="chemin">Paramétrage → École</span>
+  <ol class="etapes"><li>Remplissez le nom, le logo, les coordonnées, l'en-tête officiel et les noms du Directeur des études et du Directeur général.</li><li><span class="bouton">Enregistrer les modifications</span>.</li></ol>
+  <div class="resultat">ces informations apparaissent sur les bulletins, fiches de notes, rapports et attestations.</div>
+
+  <h3 id="annee">4.2 Créer la nouvelle année et reprendre la configuration</h3>
+  <span class="chemin">Paramétrage → Années scolaires → Nouvelle année</span>
+  <ol class="etapes">
+    <li>Saisissez le libellé (ex. <b>2026-2027</b>), les dates, et le statut <b>En préparation</b> et la <b>clé de licence</b> (voir <a href="#licence">Licence</a>). Cliquez sur <span class="bouton">Enregistrer</span>.</li>
+    <li>La fenêtre « reconduire la configuration ? » s'ouvre : choisissez l'<b>année source</b> (en général l'année en cours) et cochez les éléments à reprendre : catégories, périodes, types d'évaluation, classes, matières, affectations.</li>
+    <li>Cliquez sur <span class="bouton">Créer et reconduire</span>, puis sur <span class="bouton">Configurer 2026-2027</span> dans le bilan.</li>
+  </ol>
+  <div class="resultat">la nouvelle année possède ses propres classes, matières et coefficients, prêts à l'emploi. Aucun élève, aucune note n'est recopié.</div>
+  <div class="astuce">la reconduction peut être relancée sans risque (bouton <span class="bouton">Reconduire…</span> sur la carte de l'année) : rien n'est créé en double.</div>
+  <div class="attention">une seule année est « ouverte » à la fois. Ouvrez la nouvelle année (bouton <span class="bouton">Ouvrir</span>) seulement quand elle est prête : l'année précédente passe alors en clôturée (consultation seule).</div>
+
+  <h3 id="niveaux">4.3 Vérifier catégories, périodes et types d'évaluation</h3>
+  <span class="chemin">Paramétrage → Catégories / Périodes / Types d'évaluation</span>
+  <ul>
+    <li><b>Catégories</b> (Primaire, Collège, Lycée) : barème (10 ou 20), seuil de réussite, <b>seuil de passage</b> annuel, appréciations et décisions (icône réglages).</li>
+    <li><b>Périodes</b> : trimestres pour le primaire, semestres pour le collège et le lycée.</li>
+    <li><b>Types d'évaluation</b> : moyenne de cours et composition.</li>
+  </ul>
+
+  <h3 id="classes">4.4 Classes (niveaux), progression et succession</h3>
+  <span class="chemin">Paramétrage → Classes et niveaux</span>
+  <p>Une <b>classe</b> est un niveau scolaire (ex. « 7ème Année ») : elle porte les matières, les coefficients et la progression. Ses élèves sont répartis dans des <b>salles</b> (section 4.5).</p>
+  <ol class="etapes">
+    <li><span class="bouton">Nouvelle classe</span> : nom, <b>code</b> (ex. « 7A », généré si vide), catégorie et <b>numéro d'ordre de progression</b> (1 = premier niveau). Plusieurs classes peuvent avoir le même ordre ; l'ordre n'est ni le nom ni la salle.</li>
+    <li>Cochez <b>Classe d'examen</b> si la classe se termine par un examen national ; choisissez le <b>statut</b> (active / inactive).</li>
+    <li><b>Classe suivante</b> : « Automatique » (classes actives de l'ordre supérieur le plus proche), « Liste » (codes des classes autorisées, toujours d'ordre supérieur) ou « Fin de cycle ».</li>
+  </ol>
+  <table>
+    <tr><th>Règle</th><th>Effet à la réinscription</th></tr>
+    <tr><td>Passage</td><td>Seules les classes d'ordre supérieur autorisées par la succession sont proposées ; jamais une classe inférieure ni de même ordre.</td></tr>
+    <tr><td>Plusieurs classes au niveau suivant</td><td>L'utilisateur choisit parmi elles.</td></tr>
+    <tr><td>Redoublement</td><td>La même classe (même code) est proposée.</td></tr>
+    <tr><td>Aucune succession configurée</td><td>Un message explicite l'indique ; le bouton « Passer » reste grisé.</td></tr>
+    <tr><td>Fin de cycle</td><td>« Passer » clôture le parcours de l'élève dans l'établissement.</td></tr>
+  </table>
+  <div class="astuce">l'option <b>Champs d'examen obligatoires</b> (carte des classes) impose le PV, l'école d'origine, la moyenne et le rang à l'examen national pour toute décision en classe d'examen.</div>
+
+  <h3 id="salles">4.5 Salles</h3>
+  <span class="chemin">Paramétrage → Salles</span>
+  <ol class="etapes">
+    <li><span class="bouton">Création rapide</span> : choisissez la classe, saisissez les noms séparés par des virgules (ex. « 7ème A, 7ème B ») et, si besoin, une capacité. Ou <span class="bouton">Nouvelle salle</span> pour une seule.</li>
+    <li>Le tableau montre l'<b>effectif de chaque salle</b> (et sa capacité). Modifiez, désactivez (bascule) ou supprimez une salle jamais utilisée.</li>
+    <li>Option : <span class="chemin">Paramétrage → Configuration des bulletins</span> → <b>Rang calculé dans</b> la classe ou la salle.</li>
+  </ol>
+  <div class="resultat">dès qu'une classe a des salles actives, chaque inscription et réinscription demande la salle (les salles complètes sont grisées). Les matières et coefficients restent ceux de la classe : rien n'est dupliqué. Une salle occupée ne peut pas être désactivée ; une salle déjà utilisée reste dans l'historique.</div>
+
+  <h3 id="matieres">4.6 Matières et coefficients</h3>
+  <span class="chemin">Paramétrage → Matières et affectations</span>
+  <ol class="etapes">
+    <li>Onglet <b>Matières</b> : <span class="bouton">Nouvelle matière</span> (nom et code facultatif).</li>
+    <li>Onglet <b>Affectation aux classes</b> : <span class="bouton">Nouvelle affectation</span>, choisissez la matière, cochez les classes, fixez le coefficient de chacune. Décochez « composition » ou « cours » si ce type de note n'existe pas pour la matière.</li>
+  </ol>
+  <div class="resultat">la matière apparaît dans la saisie des notes, les fiches de notes, les bulletins et les rapports de ces classes.</div>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="eleves">
+  <h2>5. Élèves et inscriptions</h2>
+  <h3>Créer un élève</h3>
+  <span class="chemin">Scolarité → Élèves → Nouvel élève</span>
+  <ol class="etapes"><li>Saisissez l'identité (le matricule est créé automatiquement si vous le laissez vide), ajoutez la photo, choisissez la classe.</li><li><span class="bouton">Enregistrer</span>.</li></ol>
+  <h3>Importer une liste d'élèves (Excel / CSV)</h3>
+  <span class="chemin">Scolarité → Élèves → Importer</span>
+  <p>Choisissez le fichier, vérifiez l'aperçu (les erreurs sont signalées ligne par ligne), puis confirmez. Les photos peuvent être importées en lot (nom du fichier = matricule).</p>
+  <h3>Inscrire un nouvel élève</h3>
+  <span class="chemin">Scolarité → Inscriptions → Nouvelle</span>
+  <ol class="etapes"><li>Cherchez l'élève (matricule, nom ou téléphone du parent) et cliquez sur <span class="bouton">Choisir</span>. Seuls les élèves <b>disponibles</b> pour l'année sont proposés ; un ancien élève affiche un bouton <span class="bouton">Réinscription</span> ; les élèves déjà inscrits sont masqués (lien « les afficher pour corriger une inscription »).</li><li>Choisissez la <b>classe</b>, puis la <b>salle</b> : seules les salles de cette classe sont proposées.</li><li><span class="bouton">Inscrire</span> : le formulaire reste ouvert avec la même classe et la même salle pour l'élève suivant ; la liste des disponibles et les effectifs sont actualisés immédiatement.</li></ol>
+  <div class="astuce">un double clic n'enregistre qu'une seule inscription : la règle « une inscription par élève et par année » est vérifiée avant la validation et contrôlée de nouveau à l'enregistrement dans la base.</div>
+  <div class="resultat">les effectifs de la classe et de la salle augmentent immédiatement. Un élève ne peut avoir qu'une inscription par année. Un élève déjà scolarisé dans l'établissement est renvoyé vers la <a href="#reinscription">Réinscription</a>.</div>
+  <h3>Changer un élève de salle ou de classe</h3>
+  <span class="chemin">Scolarité → Inscriptions → crayon de la ligne</span>
+  <p>Filtrez par classe puis par salle, choisissez la nouvelle classe puis une salle de cette classe, et indiquez le <b>motif</b> (obligatoire si la classe ou le statut change). L'avant, l'après, le motif, la date et l'utilisateur sont conservés et affichés dans la fenêtre de l'inscription.</p>
+  <h3>Annuler une inscription saisie par erreur</h3>
+  <span class="chemin">Scolarité → Inscriptions → crayon → Annuler l'inscription</span>
+  <p>Réservé à la permission « Inscriptions — Annuler ». Le motif est obligatoire. L'inscription n'est jamais effacée : elle est archivée (Inscriptions → Historique → « Inscriptions annulées »). Si elle provenait d'une réinscription, la décision est marquée « annulée » et l'inscription d'origine retrouve son statut. L'annulation est refusée si des notes, des absences ou une décision ultérieure en dépendent.</p>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="notes">
+  <h2>6. Notes et évaluations</h2>
+  <h3>Saisir les notes</h3>
+  <span class="chemin">Pédagogie → Notes</span>
+  <ol class="etapes">
+    <li>Choisissez dans l'ordre : <b>1 · Période</b>, <b>2 · Type d'évaluation</b> (cours, composition, ou les deux côte à côte), <b>3 · Classe</b>, éventuellement la <b>Salle</b> (seuls ses élèves s'affichent), <b>4 · Matière</b>.</li>
+    <li>Tapez les notes ; passez d'une case à l'autre avec <kbd>Entrée</kbd> ou <kbd>Tab</kbd>.</li>
+  </ol>
+  <div class="resultat">chaque note est enregistrée automatiquement ; moyennes, rangs et appréciations sont recalculés. Une note hors barème (ex. 21/20) est refusée.</div>
+  <h3>Suivre l'avancement et verrouiller</h3>
+  <span class="chemin">Pédagogie → Évaluations</span>
+  <p>Le tableau montre, par classe, le pourcentage de notes saisies. Le cadenas <span class="bouton">Verrouiller (fin de saisie)</span> bloque les modifications d'une évaluation terminée.</p>
+
+  <h3 id="historique-notes">Historique des notes</h3>
+  <span class="chemin">Pédagogie → Historique des notes</span>
+  <p>Chaque saisie, modification ou suppression de note est enregistrée automatiquement : ancienne et nouvelle valeur, date, auteur et motif. Filtrez par classe, période, opération ou recherchez un élève ; export CSV. Le bouton <span class="bouton">Historique</span> de la grille de saisie ouvre directement l'historique de la classe et de la période.</p>
+
+  <h3 id="fiches">Fiches de notes à remettre aux professeurs</h3>
+  <span class="chemin">Pédagogie → Fiches de notes</span>
+  <ol class="etapes">
+    <li>Choisissez la classe, éventuellement la salle (en-tête « Classe — Salle », effectif de la salle), et au primaire la période et le type de notes ; au collège et lycée, une matière ou toutes.</li>
+    <li>Saisissez le nom de l'<b>enseignant(e)</b> : il est imprimé sur la fiche.</li>
+    <li>Choisissez les <b>Signatures</b> :
+      <table>
+        <tr><th>Choix</th><th>Bas de la fiche</th></tr>
+        <tr><td>Directeur des études et professeur</td><td>Directeur des études <b>à gauche</b>, professeur <b>à droite</b></td></tr>
+        <tr><td>Directeur des études uniquement</td><td>Seule la zone du Directeur des études est imprimée (à gauche) ; celle du professeur disparaît complètement</td></tr>
+        <tr><td>Professeur uniquement</td><td>Seule la zone du professeur est imprimée (à droite) ; celle du Directeur des études disparaît complètement</td></tr>
+      </table></li>
+    <li><span class="bouton">Imprimer</span>, <span class="bouton">PDF</span> ou <span class="bouton">Excel</span>.</li>
+  </ol>
+  <div class="resultat">les cases de notes sont toujours vides (fiche à remplir à la main) ; aucune note enregistrée n'est modifiée.</div>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="resultats">
+  <h2>7. Bulletins et résultats</h2>
+  <h3>Voir, imprimer et télécharger les bulletins</h3>
+  <span class="chemin">Résultats → Bulletins</span>
+  <ol class="etapes">
+    <li>Choisissez la période, la classe puis, si besoin, la <b>salle</b> (liste, impression, PDF, absences et CSV limités à la salle). Le bulletin de la <b>dernière période</b> (3ème trimestre ou 2ème semestre) contient aussi la situation annuelle et la décision.</li>
+    <li>Pour un élève : <span class="bouton">Voir</span>, l'imprimante ou le PDF. Pour toute la classe : <span class="bouton">Imprimer tous</span> ou <span class="bouton">PDF de la classe</span> (un bulletin par page).</li>
+  </ol>
+  <div class="astuce">la mention « RÉSULTATS PROVISOIRES » disparaît quand les résultats de la période sont validés comme définitifs.</div>
+
+  <h3 id="config-bulletins">Choisir ce qui apparaît sur les bulletins</h3>
+  <span class="chemin">Paramétrage → Configuration des bulletins</span>
+  <ol class="etapes">
+    <li>Choisissez le <b>niveau</b> : Établissement (tous les bulletins), une Catégorie, ou une Classe. Le réglage le plus précis s'applique.</li>
+    <li>Pour une catégorie ou une classe, cochez <b>Personnaliser</b>.</li>
+    <li>Cochez ou décochez : photo, matricule, nom, classe, matières, notes, coefficients, moyennes, rang, appréciations, moyenne générale, absences, décision, signatures. L'<b>aperçu</b> à droite se met à jour immédiatement.</li>
+    <li><span class="bouton">Enregistrer</span>. <span class="bouton">Revenir à l'héritage</span> annule la personnalisation du niveau.</li>
+  </ol>
+  <div class="resultat">les bulletins (écran, impression et PDF) respectent ces choix. Une information masquée reste enregistrée : elle n'est simplement pas imprimée.</div>
+
+  <h3 id="absences">Saisir les absences</h3>
+  <span class="chemin">Résultats → Bulletins → (classe) → Absences</span>
+  <p>Saisissez les heures justifiées et non justifiées de chaque élève pour la période. Elles s'impriment si l'option « Absences » est cochée dans la configuration des bulletins.</p>
+
+  <h3 id="definitifs">Valider les résultats définitifs</h3>
+  <p>Dans Bulletins, Rapports ou Statistiques, le bandeau de statut propose <span class="bouton">Valider comme définitifs</span> : les évaluations de la période sont verrouillées et la date de validation est imprimée sur les bulletins. Seul un responsable autorisé peut <span class="bouton">Rouvrir…</span> (avec un motif).</p>
+
+  <h3>Rapports, statistiques, palmarès</h3>
+  <span class="chemin">Résultats → Rapports / Statistiques / Palmarès</span>
+  <p>Rapports : liste des élèves, classement, rapport statistique, fiche centralisatrice, rapport annuel, <b>retours et interruptions</b> — en impression, PDF, Excel, Word ou CSV. Le rapport détaillé des élèves est aussi accessible depuis <span class="chemin">Scolarité → Élèves → Rapport détaillé</span> : il regroupe l'identité, la date et le lieu de naissance, la classe et la salle, la date et le statut d'inscription, les coordonnées du parent/tuteur, les noms des parents et l'adresse. Sans filtre de classe, il signale séparément les dossiers actifs hors effectif de l'année choisie. Vérifiez l'année et les filtres avant l'export ; les coordonnées sont réservées à l'usage administratif. Le filtre <b>Classe</b> porte sur les classes et le filtre <b>Salle</b> sur les salles de la classe choisie (ou toutes). Palmarès : les trois premiers de chaque classe.</p>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="reinscription">
+  <h2>8. Fin d'année et réinscription</h2>
+  <p>Préparez d'abord la nouvelle année (<a href="#annee">section 4.2</a>, avec ses classes et ses salles) et <b>sélectionnez-la</b> dans le sélecteur d'année en haut de l'écran. L'ancien onglet « Passages » n'existe plus : toutes les décisions se prennent ici.</p>
+  <span class="chemin">Scolarité → Réinscription</span>
+  <h3>A · Réinscrire (élèves inscrits l'année précédente)</h3>
+  <ol class="etapes">
+    <li>Onglet <span class="bouton">A · Réinscrire</span> : la liste montre les élèves de l'année précédente, avec leur état (à réinscrire, réinscrit, parti). Filtrez par classe ou cherchez par matricule, puis <span class="bouton">Réinscrire</span>.</li>
+    <li>Vérifiez la classe actuelle, l'historique, les résultats par période et la <b>situation proposée</b> (moyenne annuelle comparée au seuil de passage).</li>
+    <li>Cliquez sur <span class="bouton">Passer en classe supérieure</span> ou <span class="bouton">Redoubler</span> (la proposition porte le badge « proposé »), choisissez la classe autorisée puis la <b>salle</b>.</li>
+    <li>Classe d'examen : choisissez le résultat (admis / échec) et renseignez <b>PV, école d'origine, moyenne et rang à l'examen national</b>. La moyenne annuelle interne reste indicative.</li>
+    <li>Si la décision diffère de la proposition (ou s'il n'y en a pas), indiquez le <b>motif</b> : seul un utilisateur autorisé à valider les décisions de passage peut l'enregistrer.</li>
+    <li>Vérifiez le <b>récapitulatif</b> puis <span class="bouton">Enregistrer la réinscription</span>.</li>
+  </ol>
+  <table>
+    <tr><th>Situation</th><th>Ce que propose l'écran</th></tr>
+    <tr><td>Moyenne annuelle ≥ seuil (5/10 primaire, 10/20 collège et lycée)</td><td>« Passer » proposé ; « Redoubler » possible avec motif</td></tr>
+    <tr><td>Moyenne sous le seuil</td><td>« Redoubler » proposé ; « Passer » possible avec motif</td></tr>
+    <tr><td>Classe d'examen</td><td>Aucune proposition : décision officielle explicite, champs d'examen, échec = redoublement</td></tr>
+    <tr><td>Fin de cycle</td><td>« Passer — fin de cycle » clôture le parcours</td></tr>
+    <tr><td>Moyenne absente ou incomplète</td><td>Aucune proposition : décision motivée par un responsable autorisé</td></tr>
+  </table>
+  <h3>B · Réinscrire (retour)</h3>
+  <p>Un <b>retour</b> concerne un élève non réinscrit pendant au moins une année scolaire réellement enregistrée (une simple absence ou un impayé n'en est pas un).</p>
+  <ol class="etapes">
+    <li>Onglet <span class="bouton">B · Réinscrire (retour)</span> : choisissez l'<b>année de retour</b> ; la liste montre la dernière année, la dernière classe et les années sans inscription.</li>
+    <li>Remplissez la <b>déclaration des résultats</b> (obligatoire) : année de référence, classe fréquentée, établissement, classe correspondante de l'établissement, moyenne si disponible, résultat, décision proposée, observations (et champs d'examen si classe d'examen).</li>
+    <li>Choisissez la classe compatible proposée et la salle, vérifiez le récapitulatif, puis <span class="bouton">Enregistrer le retour</span>.</li>
+  </ol>
+  <div class="resultat">l'élève garde son matricule et son dossier ; une nouvelle inscription est créée dans la classe et la salle choisies ; ses anciennes notes et bulletins restent intacts. Décision, classes et salles d'origine et de destination, année, utilisateur et déclaration sont enregistrés. Sans déclaration complète, aucun retour n'est possible, quel que soit l'écran utilisé.</div>
+  <h3>Corriger une déclaration de résultats</h3>
+  <p>Dans l'historique du dossier, ligne de la déclaration : <span class="bouton">Corriger</span> (permission « Décisions de passage — Corriger »). Modifiez les champs, indiquez le motif : une nouvelle version est créée et l'ancienne reste visible « remplacée ». La décision déjà appliquée ne peut pas être changée ainsi : annulez l'inscription puis refaites la réinscription.</p>
+  <h3>Analyser les retours</h3>
+  <span class="chemin">Résultats → Rapports → Retours et interruptions</span>
+  <p>Indicateurs (anciens élèves potentiels, reprises après interruption, retours enregistrés, déclarations complètes, dossiers incomplets, redoublements et passages après le retour), répartition par classe, par salle et par durée d'interruption, évolution annuelle, détail des élèves. Filtres : année de retour, année de dernière inscription, classe ou niveau, salle, statut du dossier, décision. Le rapport ne s'appuie que sur les inscriptions enregistrées : un ancien élève non réinscrit n'est jamais compté comme un retour confirmé.</p>
+  <h3>Transférer un élève</h3>
+  <p>Bouton <span class="bouton">Transférer</span> : indiquez la date, le motif, l'établissement de destination et des observations. Aucune inscription n'est créée et l'élève sort des effectifs ; son dossier reste consultable pour un retour éventuel.</p>
+  <h3>Élève venant d'un autre établissement</h3>
+  <p>Bouton <span class="bouton">Admission (autre établissement)</span> : identité, ancien établissement, dernière classe, moyenne et décision déclarées, puis classe et salle d'admission. Ces résultats sont marqués « déclaré » et ne se mélangent jamais aux résultats officiels.</p>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="documents">
+  <h2>9. Certificats et attestations</h2>
+  <span class="chemin">Documents scolaires → Certificat de scolarité / Attestation de niveau</span>
+  <ol class="etapes"><li>Recherchez l'élève (mode automatique) ou saisissez ses informations (mode manuel).</li><li>Vérifiez l'aperçu puis imprimez ou téléchargez le PDF. Chaque document reçoit un numéro de référence.</li></ol>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="utilisateurs">
+  <h2>10. Utilisateurs et sécurité</h2>
+  <h3>Principe de la hiérarchie</h3>
+  <ul>
+    <li><b>Seul le Super Administrateur</b> ajoute, modifie et supprime les comptes, et attribue les droits (rôles et permissions). Les autres comptes consultent ces pages sans pouvoir les modifier.</li>
+    <li>Le <b>compte propriétaire</b> intégré (identifiant <code>makossagestshool</code>) est au sommet : il existe dans toute base, ne peut être ni supprimé, ni désactivé, ni modifié par un autre compte, et ses informations privées restent masquées.</li>
+    <li>Un compte est <b>subordonné</b> à celui qui l'a créé : un Super Administrateur n'administre que ses subordonnés, jamais son supérieur.</li>
+  </ul>
+  <h3 id="licence">Licence</h3>
+  <span class="chemin">Administration → Licence (Super Administrateur ; gestion des clés : compte propriétaire)</span>
+  <ol class="etapes">
+    <li>Chaque <b>nouvelle année scolaire</b> exige une clé de licence (format <code>MKS-XXXXX-XXXXX-XXXXX-XXXXX</code>), saisie dans <span class="chemin">Paramétrage → Années scolaires → Nouvelle année</span>.</li>
+    <li>La licence comporte <b>10 clés</b>. Chacune ne sert <b>qu'une seule fois, pour toujours</b> : même après une réinitialisation, la restauration d'une sauvegarde ou dans un autre établissement de l'installation.</li>
+    <li>L'onglet Licence montre les clés disponibles et utilisées (année, date, auteur) et permet de <span class="bouton">Vérifier</span> une clé sans la consommer.</li>
+  </ol>
+  <div class="attention">les clés ne sont jamais affichées ni enregistrées en clair dans l'application : conservez précieusement le document des clés.</div>
+  <h3>Gérer les clés (compte propriétaire)</h3>
+  <table>
+    <tr><th>Action</th><th>Effet</th></tr>
+    <tr><td><span class="bouton">Ajouter une clé</span></td><td>Clé saisie ou générée, avec établissement associé, expiration et notes de renouvellement. Elle n'est affichée qu'une seule fois.</td></tr>
+    <tr><td>Modifier</td><td>Établissement, libellé, notes ; expiration et valeur seulement pour une clé non utilisée.</td></tr>
+    <tr><td>Désactiver / Réactiver</td><td>Suspension réversible : la clé est refusée tant qu'elle est désactivée.</td></tr>
+    <tr><td>Révoquer</td><td>Définitif (motif obligatoire) : la clé reste visible mais n'est plus jamais acceptée.</td></tr>
+    <tr><td><span class="bouton">Supprimer</span></td><td>Après confirmation (saisir SUPPRIMER) : la clé est retirée du catalogue, archivée et placée en liste noire. Les années et données scolaires ne sont pas touchées.</td></tr>
+  </table>
+  <h3>Créer un utilisateur</h3>
+  <span class="chemin">Administration → Utilisateurs → Nouvel utilisateur</span>
+  <ol class="etapes"><li>Saisissez l'identité, l'identifiant et le mot de passe (8 caractères minimum, lettres et chiffres).</li><li>Choisissez le rôle, puis <span class="bouton">Enregistrer</span>.</li></ol>
+  <h3>Rôles et permissions</h3>
+  <span class="chemin">Administration → Rôles &amp; Permissions</span>
+  <p>Chaque rôle est une grille <b>ressource × action</b> : consulter, créer, modifier, supprimer, valider, imprimer, exporter. Exemple : un enseignant peut saisir les notes et imprimer les fiches de notes sans pouvoir imprimer les bulletins. Les cases grisées sont des permissions que vous ne possédez pas.</p>
+  <h3>Mon compte et mot de passe</h3>
+  <span class="chemin">Menu utilisateur → Mon compte</span>
+  <p>Modifiez votre profil ; pour changer de mot de passe, saisissez l'ancien puis le nouveau deux fois.</p>
+  <h3>Journal d'audit</h3>
+  <span class="chemin">Administration → Journal d'activité</span>
+  <p>Toutes les actions sensibles y sont tracées : créations et modifications de comptes ou de rôles, connexions refusées, refus de permission, validations, reconductions, réinscriptions.</p>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="apparence">
+  <h2>11. Apparence de l'application</h2>
+  <span class="chemin">Paramétrage → Couleurs de l'interface</span>
+  <p>Choisissez la couleur principale, secondaire, des boutons, du menu actif et d'accentuation (ou une palette prête à l'emploi) ; l'aperçu se met à jour, puis <span class="bouton">Enregistrer</span>. <span class="bouton">Couleurs par défaut</span> revient à l'origine. Les documents officiels ne changent pas : leurs couleurs se règlent dans <span class="chemin">Paramétrage → Modèles de documents</span>.</p>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="sauvegardes">
+  <h2>12. Sauvegardes</h2>
+  <span class="chemin">Administration → Sauvegardes</span>
+  <ol class="etapes">
+    <li><span class="bouton">Créer une sauvegarde</span> : une copie complète, datée et vérifiée est conservée (elle n'est jamais écrasée).</li>
+    <li>Pour revenir en arrière : <span class="bouton">Restaurer</span> sur la sauvegarde choisie (l'état actuel est d'abord sauvegardé automatiquement).</li>
+    <li>Téléchargez régulièrement une sauvegarde sur une clé USB.</li>
+  </ol>
+  <div class="attention">« Réinitialiser » efface les élèves, classes et notes de l'établissement (une sauvegarde est faite avant). À n'utiliser qu'en connaissance de cause.</div>
+  <h3>Remise en état commerciale (compte propriétaire)</h3>
+  <p>Carte « Remise en état commerciale » : l'installation redevient vierge, comme à la livraison (identité, années, élèves, notes et comptes supprimés). Sont conservés : le compte propriétaire, les licences et les sauvegardes. Une sauvegarde vérifiée est créée et téléchargée avant ; confirmation en saisissant REMISE A ZERO. Jamais exécutée automatiquement, ni lors d'une mise à jour.</p>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="tester">
+  <h2>13. Tester l'application vous-même</h2>
+  <ol class="etapes">
+    <li>Ouvrez <b>TEST-APPLICATION.html</b> (dans le dossier de l'application, ou menu utilisateur → <span class="bouton">Tester l'application</span>).</li>
+    <li>Cliquez sur <span class="bouton">Lancer tous les tests</span>.</li>
+    <li>Chaque ligne devient verte (✔) ou rouge (✘ avec l'explication). Le bilan s'affiche en haut ; <span class="bouton">Imprimer le rapport</span> en garde une trace.</li>
+    <li>Faites ensuite les <b>vérifications manuelles</b> listées en bas de la page, en les cochant au fur et à mesure.</li>
+  </ol>
+  <div class="resultat">les tests utilisent une base de démonstration en mémoire : vos vraies données ne sont jamais modifiées.</div>
+</section>
+
+<!-- ════════════════════════════════════════════ -->
+<section id="faq">
+  <h2>14. Questions fréquentes</h2>
+  <table>
+    <tr><th>Problème</th><th>Solution</th></tr>
+    <tr><td>Je ne vois pas une rubrique du menu</td><td>Votre rôle n'a pas la permission « Consulter » correspondante. Demandez-la à votre responsable.</td></tr>
+    <tr><td>Un bouton est absent ou « Action non autorisée »</td><td>Il manque la permission (ex. « Bulletins — Imprimer »). Elle se règle dans Administration → Rôles &amp; Permissions.</td></tr>
+    <tr><td>Je ne peux rien modifier dans une année</td><td>L'année est clôturée (bandeau orange). Choisissez l'année en cours ou rouvrez l'année dans Paramétrage → Années scolaires.</td></tr>
+    <tr><td>Aucune classe n'apparaît dans la nouvelle année</td><td>Reconduisez la configuration (Paramétrage → Années scolaires → Reconduire…) ou créez les classes.</td></tr>
+    <tr><td>Pas de bouton « Passer en classe supérieure »</td><td>La moyenne annuelle est absente ou incomplète : complétez les notes de toutes les périodes de l'année précédente.</td></tr>
+    <tr><td>« Aucune classe supérieure disponible »</td><td>Créez la classe dans la nouvelle année (Paramétrage → Classes et niveaux).</td></tr>
+    <tr><td>Une note est refusée</td><td>Elle dépasse le barème (10 au primaire, 20 au collège/lycée) ou l'évaluation est verrouillée.</td></tr>
+    <tr><td>La photo n'apparaît pas sur le bulletin</td><td>Vérifiez Paramétrage → Configuration des bulletins (option « Photo ») pour l'établissement, la catégorie et la classe.</td></tr>
+    <tr><td>Mot de passe oublié</td><td>Votre supérieur le réinitialise : Administration → Utilisateurs → icône clé.</td></tr>
+    <tr><td>Le badge reste « localStorage »</td><td>Liez le fichier database.txt (section 1) avec Chrome ou Edge.</td></tr>
+  </table>
+</section>
+<footer>Guide des procédures — application de gestion scolaire (version 2.7).</footer>
+</main>
+</div>
+</body>
+</html>

@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   AFFECTATION DES MATIÈRES (Pédagogie → Affectation des matières)
+   AFFECTATION DES MATIÈRES (Paramétrage → Matières et affectations)
 
    Associe les matières aux classes et fixe le coefficient PAR CLASSE.
    • une matière peut être affectée à plusieurs classes à la fois, avec un coefficient différent
@@ -15,7 +15,7 @@ const Affectations = (() => {
   const _f = { annee: null, categorie: '', classe: '', q: '' };
 
   const anneeId = () => { if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; } return +_f.annee; };
-  const libelle = c => c.nom + (c.salle ? ' — ' + c.salle : '');
+  const libelle = c => c.nom;   // affectation au niveau de la classe : valable pour toutes ses salles
   const par = () => { const u = App.user; return u ? { id: u.id, nom: [u.prenom, u.nom].filter(Boolean).join(' ') || u.utilisateur } : null; };
   const nbNotes = cm => DB.getNotes({ id_classe_matiere: cm.id }).length;
   const oui = v => v === false ? '<span class="badge badge-gray">non</span>' : '<span class="badge badge-green"><i class="fas fa-check"></i></span>';
@@ -24,7 +24,8 @@ const Affectations = (() => {
     const host = document.getElementById('ped-content');
     const classes = DB.getClasses(anneeId());
     if (_f.classe && !classes.some(c => c.id === +_f.classe)) _f.classe = '';
-    const cats = DB.getCategories();
+    const cats = DB.getCategories(anneeId());
+    if (_f.categorie && !cats.some(c => c.id === +_f.categorie)) _f.categorie = '';
     const classesFiltrees = classes.filter(c => (!_f.categorie || c.id_categorie === +_f.categorie) && (!_f.classe || c.id === +_f.classe));
     const ids = new Set(classesFiltrees.map(c => c.id));
     const q = _f.q.trim().toLowerCase();
@@ -68,16 +69,17 @@ const Affectations = (() => {
   }
 
   function set(k, v) {
+    if (k === 'annee') { _f.classe = ''; _f.categorie = ''; App.changerAnneeVue(+v); return; }      // l'année du filtre est l'année sélectionnée de l'application
     _f[k] = v;
-    if (k === 'annee' || k === 'categorie') _f.classe = '';
+    if (k === 'categorie') _f.classe = '';
     render();
   }
   function recherche(v) { _f.q = v; render(); const i = document.querySelector('#ped-content .search-box input'); if (i) { i.focus(); i.setSelectionRange(v.length, v.length); } }
 
   /* ── Création (une matière → plusieurs classes) ── */
   function ouvrirForm(id_matiere) {
-    const matieres = DB.getMatieres().slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
-    if (!matieres.length) { App.toast('warning', 'Aucune matière', 'Créez d\'abord une matière dans l\'onglet Matières.'); return; }
+    const matieres = DB.getMatieres(anneeId()).slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr'));
+    if (!matieres.length) { App.toast('warning', 'Aucune matière', 'Créez d\'abord une matière pour cette année dans l\'onglet Matières.'); return; }
     const mid = id_matiere || matieres[0].id;
     App.openModal('Nouvelle affectation', `
       <div class="form-grid form-grid-2">
@@ -102,7 +104,7 @@ const Affectations = (() => {
     const coefDef = document.getElementById('af-coef').value;
     const deja = new Set(DB.getClasseMatieres().filter(cm => cm.id_matiere === mid).map(cm => cm.id_classe));
     const classes = DB.getClasses(anneeId());
-    document.getElementById('af-classes').innerHTML = DB.getCategories().map(cat => {
+    document.getElementById('af-classes').innerHTML = DB.getCategories(anneeId()).map(cat => {
       const l = classes.filter(c => c.id_categorie === cat.id);
       if (!l.length) return '';
       return `<div style="margin-bottom:.75rem"><div style="display:flex;justify-content:space-between;align-items:center;font-weight:700;font-size:.85rem;margin-bottom:.3rem">

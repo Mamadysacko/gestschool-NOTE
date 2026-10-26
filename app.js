@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   IBK SCHOOL — MOTEUR PRINCIPAL (Routeur, Auth, UI)
+   GEST SCHOOL — MOTEUR PRINCIPAL (Routeur, Auth, UI)
 ═══════════════════════════════════════════════════════════ */
 
 const App = (() => {
@@ -18,12 +18,9 @@ const App = (() => {
      INITIALISATION
   ════════════════════════════════════════════════════ */
   function init() {
-    try { DB.useEcole(DB.ecolePreferee()); } catch (e) { console.error('[IBK] établissement', e); }
     // stockage durable : le miroir IndexedDB est relu avant toute chose (aucune donnée perdue si le stockage léger a été vidé)
-    const stockage = DB.initStockage().catch(e => { console.warn('[IBK] stockage', e); return null; });
-    // logo et drapeau fournis avec l'application : copiés une seule fois dans les données de l'établissement historique (modifiables ensuite)
-    stockage.then(() => { try { DB.initialiserEtablissement({ logo: window.IBK_LOGO, drapeau: window.IBK_DRAPEAU }); } catch { /* base indisponible */ } appliquerMarque(); });
-    remplirEcoles();
+    const stockage = DB.initStockage().catch(e => { console.warn('[GEST SCHOOL] stockage', e); return null; });
+    stockage.then(() => appliquerMarque());
     appliquerMarque();
     // Appliquer le thème sauvegardé
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -41,7 +38,7 @@ const App = (() => {
         if (session) {
           try {
             const u = JSON.parse(session);
-            if (!DB.accesAutorise(u)) throw new Error('session d\'un autre établissement');   // jamais d'accès croisé entre établissements
+            if (!DB.accesAutorise(u)) throw new Error('session incompatible avec cet établissement');
             DB.setSession({ ...u, ecole_id: u.ecole_id ?? DB.ecoleId() });
             if (!DB.peut('eleves.voir') && !DB.getRole(u.role)) throw new Error('compte sans rôle');
             state.user = u;
@@ -66,6 +63,8 @@ const App = (() => {
 
     // Tableau de bord actualisé automatiquement après toute modification de données
     DB.onChange(scheduleDashRefresh);
+    DB.onChange(info => { if (info?.externe) actualiserApresChangementExterne(); });   // données modifiées dans un autre onglet : écran courant actualisé
+    DB.onChange(() => appliquerCouleurs());                // couleurs restaurées / importées avec la base
     DB.onAnneeChange(surChangementAnnee);
   }
 
@@ -88,8 +87,6 @@ const App = (() => {
     errEl.classList.add('hidden');
 
     setTimeout(() => {
-      const sel = document.getElementById('login-ecole');
-      if (sel && sel.value) DB.useEcole(+sel.value);
       const result = DB.loginAttempt(utilisateur, motDePasse);
       btnText.classList.remove('hidden');
       btnLoader.classList.add('hidden');
@@ -125,22 +122,70 @@ const App = (() => {
     }, 40));
   }
 
-  /* ── Marque de l'établissement actif (nom, logo) : rien n'est codé en dur ── */
-  function remplirEcoles() {
-    const l = DB.getEtablissements(), g = document.getElementById('login-ecole-group'), s = document.getElementById('login-ecole');
-    if (!g || !s) return;
-    s.innerHTML = l.map(e => `<option value="${e.id}" ${e.id === DB.ecoleId() ? 'selected' : ''}>${esc(e.nom)}</option>`).join('');
-    g.style.display = l.length > 1 ? '' : 'none';
+  /* ── Marque de l'établissement (nom, logo) : rien n'est codé en dur ── */
+  /* ── Couleurs de l'interface (Paramétrage → Couleurs) : enregistrées avec l'établissement, appliquées à l'écran uniquement.
+        Les documents officiels (bulletins, fiches, rapports, attestations) ont leurs propres couleurs et ne sont pas concernés. ── */
+  const COULEURS_DEFAUT = { principale: '#1e3a5f', secondaire: '#132843', boutons: '#3b82f6', menu_actif: '#3b82f6', accent: '#3b82f6' };
+  const hexRgb = h => { const m = /^#?([0-9a-f]{6})$/i.exec(String(h || '')); if (!m) return null; const n = parseInt(m[1], 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+  /** Éclaircit (k > 0) ou assombrit (k < 0) une couleur hexadécimale */
+  function nuance(h, k) {
+    const c = hexRgb(h); if (!c) return h;
+    return '#' + c.map(v => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k))).map(v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('');
   }
-  function choisirEcole(id) { DB.useEcole(+id); appliquerMarque(); }
+  const rgba = (h, a) => { const c = hexRgb(h); return c ? `rgba(${c.join(',')},${a})` : h; };
+  /** Variables CSS correspondant à une palette (utilisé pour l'écran et pour l'aperçu) */
+  function variablesCouleurs(c) {
+    const p = { ...COULEURS_DEFAUT, ...(c || {}) };
+    return {
+      '--primary': p.principale, '--primary-light': nuance(p.principale, .18), '--primary-dark': p.secondaire,
+      '--accent': p.accent, '--accent-hover': nuance(p.accent, -.15), '--accent-light': nuance(p.accent, .82), '--border-focus': p.accent,
+      '--btn-primary': p.boutons, '--btn-primary-hover': nuance(p.boutons, -.15), '--btn-primary-shadow': rgba(p.boutons, .3),
+      '--menu-active': p.menu_actif, '--menu-active-bg': rgba(p.menu_actif, .22)
+    };
+  }
+  function appliquerCouleurs(c) {
+    let pal = c; if (pal === undefined) { try { pal = DB.getEcole().interface; } catch { pal = null; } }
+    const root = document.documentElement, vars = variablesCouleurs(pal);
+    if (!pal) { Object.keys(vars).forEach(k => root.style.removeProperty(k)); return; }    // palette par défaut : celle de la feuille de style (thèmes clair et sombre)
+    Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', vars['--primary']);
+  }
+
+  /**
+   * Identité visuelle : le LOGICIEL est toujours GEST SCHOOL (logo officiel) ; l'ÉTABLISSEMENT connecté (nom, sigle, logo)
+   * est affiché séparément, sous la marque, une fois configuré.
+   */
+  const MARQUE = 'GEST SCHOOL', VERSION = '4.1';
   function appliquerMarque() {
+    appliquerCouleurs();
     let e; try { e = DB.getEcole(); } catch { return; }
-    const nom = e.nom || 'Gestion scolaire', court = e.sigle || nom;
-    document.title = nom + ' — Gestion scolaire';
-    document.querySelectorAll('.auth-brand h1, .splash-content h1').forEach(h => { h.textContent = nom; });
-    document.querySelectorAll('.sidebar-title').forEach(h => { h.textContent = court; });
-    if (e.logo) document.querySelectorAll('.auth-logo, .splash-logo').forEach(d => { d.innerHTML = `<img src="${e.logo}" alt="" style="width:100%;height:100%;object-fit:contain;border-radius:50%">`; });
-    else document.querySelectorAll('.auth-logo, .splash-logo').forEach(d => { d.innerHTML = '<i class="fas fa-graduation-cap"></i>'; });
+    const nom = String(e.nom || '').trim();
+    document.title = (nom ? nom + ' — ' : '') + MARQUE;
+    const etab = document.getElementById('auth-etab');
+    if (etab) {
+      etab.classList.toggle('hidden', !nom);
+      document.getElementById('auth-etab-nom').textContent = nom;
+      document.getElementById('auth-etab-logo').innerHTML = e.logo ? `<img src="${esc(e.logo)}" alt="">` : '<i class="fas fa-school"></i>';
+    }
+    const se = document.getElementById('sidebar-etab'); if (se) se.textContent = e.sigle || nom || 'Établissement à configurer';
+    const sp = document.getElementById('splash-etab'); if (sp) sp.textContent = nom;
+  }
+  /** Fenêtre « À propos de GEST SCHOOL » : version, licence (résumé non sensible), établissement */
+  function aPropos() {
+    let e = {}, lic = null; try { e = DB.getEcole(); lic = DB.etatLicence(); } catch { /* base indisponible */ }
+    openModal('À propos de GEST SCHOOL', `
+      <div style="text-align:center">
+        <div class="gs-carte-logo" style="max-width:320px;margin:0 auto 1rem"><img src="assets/gest-school-logo.png" alt="GEST SCHOOL — La gestion scolaire, plus simple"></div>
+        <p style="font-size:.95rem;color:var(--text-secondary)">Logiciel de gestion scolaire — version <strong>${VERSION}</strong></p>
+      </div>
+      <table style="width:100%;font-size:.9rem;margin-top:1rem">
+        <tr><td style="color:var(--text-muted);padding:.3rem 0">Établissement</td><td style="text-align:right"><strong>${esc(e.nom || 'non configuré')}</strong></td></tr>
+        ${lic ? `<tr><td style="color:var(--text-muted);padding:.3rem 0">Licence</td><td style="text-align:right">${lic.annees_activees} année(s) activée(s) · ${lic.disponibles} clé(s) disponible(s)</td></tr>` : ''}
+        <tr><td style="color:var(--text-muted);padding:.3rem 0">Données</td><td style="text-align:right">Stockées localement (navigateur et fichier database.txt)</td></tr>
+      </table>
+      ${Editeur.resumeHtml()}
+      <p style="font-size:.8rem;color:var(--text-muted);text-align:center;margin-top:1rem">© ${new Date().getFullYear()} ${esc(Editeur.EDITEUR.nom)} — GEST SCHOOL. Tous droits réservés.</p>`,
+      `<button class="btn btn-primary" onclick="App.closeModal()">Fermer</button>`);
   }
 
   function logout() {
@@ -149,7 +194,7 @@ const App = (() => {
     }
     state.user = null; DB.setSession(null);
     sessionStorage.removeItem('ibkschool_session');
-    remplirEcoles(); appliquerMarque();
+    appliquerMarque();
     document.getElementById('app').classList.add('hidden');
     document.getElementById('auth-screen').classList.remove('hidden');
     document.getElementById('login-form').reset();
@@ -184,8 +229,11 @@ const App = (() => {
     appliquerMarque();
     updateUserUI();
     filtrerMenu(); updateYearUI();
-    navigate('dashboard');
+    const ouvrirLicences = location.hash === '#licence' && DB.estSuperAdmin();
+    navigate(ouvrirLicences ? 'administration' : 'dashboard', ouvrirLicences ? 'licence' : null);
     checkStorage();
+    // première mise en service : l'assistant de configuration est proposé tant que l'établissement n'est pas configuré
+    if (!ouvrirLicences && !DB.etablissementConfigure() && DB.peut('ecole.modifier') && typeof Assistant !== 'undefined') setTimeout(() => Assistant.ouvrir(), 600);
   }
 
   function updateUserUI() {
@@ -198,6 +246,7 @@ const App = (() => {
     setTextAll(['user-role', 'ud-role'], roleLabel);
     setTextAll(['user-avatar', 'topbar-avatar', 'ud-avatar'], initials);
     setText('topbar-username', state.user.prenom);
+    const mt = document.getElementById('menu-tests'); if (mt) mt.style.display = DB.estProprietaire() && !/Electron/.test(navigator.userAgent) ? '' : 'none';   // outil de test : compte propriétaire uniquement, absent de l'application de bureau (non livré)
   }
 
   /** Année affichée : l'année active par défaut ; un sélecteur permet de consulter une autre année (lecture seule si clôturée) */
@@ -209,28 +258,33 @@ const App = (() => {
     if (!badge) return;
     const annees = DB.getAnnees ? DB.getAnnees() : [];
     const consult = DB.consultationSeule();
-    badge.style.background = !vue ? 'var(--warning-light)' : consult ? 'var(--warning-light)' : '';
-    badge.style.color = !vue || consult ? 'var(--warning)' : '';
-    badge.title = consult ? 'Consultation d\'une année passée — l\'année en cours n\'est pas modifiée' : 'Année scolaire affichée';
+    const prepa = !!vue && vue.statut === 'preparation' && (!active || vue.id !== active.id);
+    badge.style.background = !vue || consult ? 'var(--warning-light)' : prepa ? 'var(--info-light)' : '';
+    badge.style.color = !vue || consult ? 'var(--warning)' : prepa ? 'var(--info)' : '';
+    badge.title = consult ? 'Consultation d\'une année clôturée — lecture seule' : prepa ? 'Année en préparation — configuration en cours' : 'Année scolaire sélectionnée : toutes les données affichées la concernent';
     badge.innerHTML = `<i class="fas ${consult ? 'fa-clock-rotate-left' : 'fa-calendar-alt'}"></i>` + (annees.length > 1
       ? `<select id="topbar-year-select" onchange="App.changerAnneeVue(this.value)" aria-label="Année scolaire affichée" style="border:0;background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer;outline:none">
           ${annees.slice().sort((a, b) => b.annee.localeCompare(a.annee)).map(a => `<option value="${a.id}" ${vue && a.id === vue.id ? 'selected' : ''}>${esc(a.annee)}${active && a.id === active.id ? ' (en cours)' : a.statut === 'cloturee' ? ' (clôturée)' : ''}</option>`).join('')}</select>`
       : `<span id="topbar-year-text">${esc(label)}</span>`);
     let b = document.getElementById('consult-banner');
-    if (consult && state.user) {
-      if (!b) { b = document.createElement('div'); b.id = 'consult-banner'; b.className = 'alert alert-warning'; b.style.cssText = 'margin:0 0 1rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap'; const pc = document.getElementById('page-content'); pc.parentNode.insertBefore(b, pc); }
-      b.innerHTML = `<i class="fas fa-eye"></i><div style="flex:1"><strong>Consultation de l'année ${esc(vue.annee)}</strong> — lecture seule : les données de l'année en cours ne sont pas touchées.</div>
-        <button class="btn btn-sm btn-primary" onclick="App.changerAnneeVue('')"><i class="fas fa-rotate-left"></i> Revenir à ${active ? esc(active.annee) : 'l\'année en cours'}</button>`;
+    if ((consult || prepa) && state.user) {
+      if (!b) { b = document.createElement('div'); b.id = 'consult-banner'; b.style.cssText = 'margin:0 0 1rem;display:flex;align-items:center;gap:.6rem;flex-wrap:wrap'; const pc = document.getElementById('page-content'); pc.parentNode.insertBefore(b, pc); }
+      b.className = 'alert ' + (consult ? 'alert-warning' : 'alert-info');
+      b.innerHTML = consult
+        ? `<i class="fas fa-eye"></i><div style="flex:1"><strong>Consultation de l'année ${esc(vue.annee)}</strong> — année clôturée, lecture seule : les autres années ne sont pas touchées.</div>`
+        : `<i class="fas fa-hourglass-start"></i><div style="flex:1"><strong>Année ${esc(vue.annee)} en préparation</strong> — vous configurez cette année (classes, matières, affectations…) ; ${active ? `l'année en cours ${esc(active.annee)} n'est pas modifiée` : 'ouvrez-la dans Paramétrage → Années scolaires quand elle est prête'}.</div>`;
+      if (active && vue.id !== active.id) b.innerHTML += `<button class="btn btn-sm btn-primary" onclick="App.changerAnneeVue('')"><i class="fas fa-rotate-left"></i> Revenir à ${esc(active.annee)}</button>`;
     } else b?.remove();
   }
   function changerAnneeVue(id) {
     DB.setAnneeVue(id ? +id : null);
-    toast('info', 'Année affichée', DB.consultationSeule() ? `Consultation de ${DB.getAnneeVue().annee} (lecture seule).` : `Année en cours : ${DB.getAnneeVue()?.annee || '—'}.`);
+    const v = DB.getAnneeVue();
+    toast('info', 'Année sélectionnée', DB.consultationSeule() ? `Consultation de ${v.annee} (lecture seule).` : v?.statut === 'preparation' ? `${v.annee} — année en préparation.` : `Année en cours : ${v?.annee || '—'}.`);
   }
   /** Toute modification de l'année affichée ou activée rafraîchit l'écran courant (fiches, bulletins, statistiques, rapports…) */
   function surChangementAnnee(type) {
     if (!state.user) return;
-    ['Scolarite', 'Pedagogie', 'Resultats', 'Rapports', 'Fiches', 'Passages', 'Affectations', 'Attestations'].forEach(n => { try { window[n]?.resetAnnee?.(); } catch { /* module non chargé */ } });
+    ['Scolarite', 'Pedagogie', 'Resultats', 'Rapports', 'Fiches', 'Reinscription', 'Affectations', 'Attestations'].forEach(n => { try { window[n]?.resetAnnee?.(); } catch { /* module non chargé */ } });
     updateYearUI();
     if (type === 'activation') toast('success', 'Nouvelle année scolaire active', `Les écrans affichent maintenant ${DB.getAnneeVue()?.annee || ''} ; l'historique reste consultable.`, 6000);
     navigate(state.module, state.tab, state.subtab);
@@ -238,24 +292,75 @@ const App = (() => {
 
   /* Permissions de navigation : module/onglet → permission de consultation (le rôle est géré dans Administration → Rôles & permissions) */
   const PERM_ROUTES = {
-    'scolarite:eleves': 'eleves.voir', 'scolarite:classes': 'classes.voir', 'scolarite:inscriptions': 'inscriptions.voir', 'scolarite:passages': 'inscriptions.voir',
-    'pedagogie:matieres': 'matieres.voir', 'pedagogie:affectations': 'matieres.voir', 'pedagogie:evaluations': 'evaluations.voir', 'pedagogie:notes': 'notes.voir', 'pedagogie:fiches': 'notes.voir',
+    'scolarite:eleves': 'eleves.voir', 'scolarite:inscriptions': 'inscriptions.voir', 'scolarite:reinscription': 'inscriptions.voir',
+    'pedagogie:evaluations': 'evaluations.voir', 'pedagogie:notes': 'notes.voir', 'pedagogie:fiches': 'notes.voir', 'pedagogie:historique': 'notes.voir', 'resultats:retours': 'rapports.voir',
+    'parametrage:classes': 'classes.voir', 'parametrage:salles': 'classes.voir', 'parametrage:matieres': 'matieres.voir', 'parametrage:couleurs': 'ecole.voir', 'parametrage:bulletins': 'ecole.voir',
     'resultats:bulletins': 'bulletins.voir', 'resultats:rapports': 'rapports.voir', 'resultats:statistiques': 'statistiques.voir', 'resultats:palmares': 'palmares.voir',
-    'documents:certificat': 'documents.generer', 'documents:attestation': 'documents.generer',
-    'parametrage:ecole': 'parametrage.ecole', 'parametrage:modeles': 'parametrage.ecole', 'parametrage:annees': 'parametrage.annees',
-    'parametrage:categories': 'parametrage.configuration', 'parametrage:periodes': 'parametrage.configuration', 'parametrage:types-eval': 'parametrage.configuration',
-    'administration:utilisateurs': 'administration.utilisateurs', 'administration:roles': 'administration.roles', 'administration:journal': 'administration.journal', 'administration:sauvegardes': 'administration.sauvegardes'
+    'documents:certificat': 'documents.voir', 'documents:attestation': 'documents.voir',
+    'parametrage:ecole': 'ecole.voir', 'parametrage:modeles': 'ecole.voir', 'parametrage:annees': 'annees.voir',
+    'parametrage:categories': 'configuration.voir', 'parametrage:periodes': 'configuration.voir', 'parametrage:types-eval': 'configuration.voir',
+    'administration:utilisateurs': 'utilisateurs.voir', 'administration:roles': 'roles.voir', 'administration:journal': 'journal.voir', 'administration:sauvegardes': 'sauvegardes.voir'
   };
+  /** Contrôle d'une action d'interface (imprimer, exporter…) : vérifié par la couche de données, refus tracé et expliqué */
+  function autoriser(perm) {
+    try { DB.exiger(perm); return true; }
+    catch (err) { toast('error', 'Action non autorisée', err.message, 6000); return false; }
+  }
+
+  /** Mon compte : profil et changement de mot de passe (accessible à tout utilisateur connecté, pour son propre compte uniquement) */
+  function monCompte() {
+    const a = state.user && DB.getAdminById(state.user.id); if (!a) return;
+    openModal('Mon compte', `
+      <div class="form-grid form-grid-2">
+        <div class="form-group"><label>Prénom</label><input class="form-control" id="mc-prenom" value="${esc(a.prenom)}"></div>
+        <div class="form-group"><label>Nom</label><input class="form-control" id="mc-nom" value="${esc(a.nom)}"></div>
+        <div class="form-group"><label>E-mail</label><input class="form-control" id="mc-email" value="${esc(a.email || '')}"></div>
+        <div class="form-group"><label>Téléphone</label><input class="form-control" id="mc-tel" value="${esc(a.tel || '')}"></div>
+        <div class="form-group"><label>Identifiant</label><input class="form-control" value="${esc(a.utilisateur)}" disabled></div>
+        <div class="form-group"><label>Rôle</label><input class="form-control" value="${esc(getRoleLabel(a.role))}" disabled></div>
+      </div>
+      <div class="form-section-title">Changer mon mot de passe</div>
+      <div class="form-grid form-grid-3">
+        <div class="form-group"><label>Mot de passe actuel</label><input type="password" class="form-control" id="mc-ancien" autocomplete="current-password"></div>
+        <div class="form-group"><label>Nouveau</label><input type="password" class="form-control" id="mc-n1" autocomplete="new-password" placeholder="8 caractères, lettres et chiffres"></div>
+        <div class="form-group"><label>Confirmation</label><input type="password" class="form-control" id="mc-n2" autocomplete="new-password"></div>
+      </div>
+      <p class="form-hint"><i class="fas fa-shield-alt"></i> Votre rôle et vos permissions ne peuvent être modifiés que par un responsable placé au-dessus de vous.</p>`,
+      `<button class="btn btn-secondary" onclick="App.closeModal()">Fermer</button><button class="btn btn-primary" onclick="App.enregistrerMonCompte()"><i class="fas fa-save"></i> Enregistrer</button>`, 'lg');
+  }
+  function enregistrerMonCompte() {
+    const v = id => document.getElementById(id).value;
+    try {
+      DB.updateAdmin(state.user.id, { prenom: v('mc-prenom').trim(), nom: v('mc-nom').trim(), email: v('mc-email').trim(), tel: v('mc-tel').trim() });
+      if (v('mc-n1') || v('mc-ancien')) {
+        if (v('mc-n1') !== v('mc-n2')) { toast('error', 'Mot de passe', 'La confirmation ne correspond pas.'); return; }
+        DB.changerMonMotDePasse(v('mc-ancien'), v('mc-n1'));
+      }
+      const a = DB.getAdminById(state.user.id); Object.assign(state.user, { prenom: a.prenom, nom: a.nom, email: a.email, tel: a.tel });
+      sessionStorage.setItem('ibkschool_session', JSON.stringify(state.user)); updateUserUI();
+      closeModal(); toast('success', 'Compte mis à jour', v('mc-n1') ? 'Mot de passe changé.' : '');
+    } catch (err) { toast('error', 'Enregistrement refusé', err.message); }
+  }
   const permRoute = (module, tab) => PERM_ROUTES[module + ':' + tab] || null;
   function filtrerMenu() {
-    document.querySelectorAll('.nav-sub-item').forEach(el => { const p = permRoute(el.dataset.module, el.dataset.tab); el.style.display = p && !DB.peut(p) ? 'none' : ''; });
+    document.querySelectorAll('.nav-sub-item').forEach(el => { const p = permRoute(el.dataset.module, el.dataset.tab); el.style.display = (p && !DB.peut(p)) || (el.dataset.superadmin && !DB.estSuperAdmin()) ? 'none' : ''; });
+    document.querySelectorAll('.nav-sub-label').forEach(l => { let n = l.nextElementSibling, vis = false; while (n && !n.classList.contains('nav-sub-label')) { if (n.style.display !== 'none') vis = true; n = n.nextElementSibling; } l.style.display = vis ? '' : 'none'; });
     document.querySelectorAll('.nav-group').forEach(g => { const subs = g.querySelectorAll('.nav-sub-item'); if (subs.length) g.style.display = [...subs].every(s => s.style.display === 'none') ? 'none' : ''; });
   }
 
   /* ════════════════════════════════════════════════════
      ROUTEUR DE NAVIGATION
   ════════════════════════════════════════════════════ */
+  /** Anciennes adresses (avant le regroupement dans Paramétrage) → nouvelle rubrique */
+  const ROUTES_DEPLACEES = {
+    'scolarite:classes': ['parametrage', 'classes'],
+    'pedagogie:matieres': ['parametrage', 'matieres'],
+    'pedagogie:affectations': ['parametrage', 'matieres', 'affectations'],
+    'scolarite:passages': ['scolarite', 'reinscription']
+  };
   function navigate(module, tab = null, subtab = null) {
+    const dep = ROUTES_DEPLACEES[module + ':' + tab];
+    if (dep) { const s = dep[2] && subtab ? `${dep[2]}:${subtab}` : (dep[2] || subtab); [module, tab, subtab] = [dep[0], dep[1], s]; }
     if (typeof Pedagogie !== 'undefined') Pedagogie.flushNow();      // ne jamais perdre une note en attente
     state.module = module;
     state.tab    = tab;
@@ -285,6 +390,7 @@ const App = (() => {
             Votre rôle (${esc(getRoleLabel(state.user?.role))}) n'a pas la permission « ${esc(DB.PERM_LIBELLES[requis] || requis)} ». Un administrateur peut vous l'accorder dans Administration → Rôles &amp; permissions.</div></div>`;
           return;
         }
+        if (module === 'scolarite' && tab === 'reinscription' && typeof Reinscription === 'undefined') { content.innerHTML = '<div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> Le module modules/reinscription.js n\'a pas pu se charger (Ctrl+F5).</div>'; return; }
         const loaded = { documents: typeof Attestations, aide: typeof Aide, scolarite: typeof Scolarite, pedagogie: typeof Pedagogie, resultats: typeof Resultats, parametrage: typeof Parametrage, administration: typeof Administration };
         if (loaded[module] === 'undefined') {
           content.innerHTML = `<div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i><div><strong>Le module « ${module} » n'a pas pu se charger.</strong><br>
@@ -333,12 +439,13 @@ const App = (() => {
       parametrage: 'Paramétrage', administration: 'Administration'
     };
     const tabNames = {
-      eleves:'Élèves', classes:'Classes', inscriptions:'Inscriptions', passages:'Passages',
+      eleves:'Élèves', classes:'Classes', inscriptions:'Inscriptions', reinscription:'Réinscription',
       matieres:'Matières', evaluations:'Évaluations', notes:'Notes', fiches:'Fiches de notes', affectations:'Affectation des matières',
       bulletins:'Bulletins', rapports:'Rapports', statistiques:'Statistiques', palmares:'Palmarès',
-      ecole:'École', annees:'Années scolaires', categories:'Catégories', periodes:'Périodes', 'types-eval':'Types d\'évaluation', modeles:'Modèles de documents', certificat:'Certificat de scolarité', attestation:'Attestation de niveau', fiche:'Fiche d\'aide', categorie:'Catégorie', recherche:'Recherche', etablissements:'Établissements',
-      utilisateurs:'Utilisateurs', roles:'Rôles & Permissions', journal:'Journal', sauvegardes:'Sauvegardes'
+      ecole:'École', annees:'Années scolaires', couleurs:'Couleurs de l\'interface', bulletins:'Bulletins', categories:'Catégories', periodes:'Périodes', 'types-eval':'Types d\'évaluation', modeles:'Modèles de documents', certificat:'Certificat de scolarité', attestation:'Attestation de niveau', fiche:'Fiche d\'aide', categorie:'Catégorie', recherche:'Recherche',
+      utilisateurs:'Utilisateurs', roles:'Rôles & Permissions', journal:'Journal', sauvegardes:'Sauvegardes', licence:'Licence', historique:'Historique des notes', retours:'Retours et interruptions'
     };
+    if (module === 'parametrage') Object.assign(tabNames, { classes: 'Classes et niveaux', matieres: 'Matières et affectations', bulletins: 'Configuration des bulletins' });
     let html = `<span class="breadcrumb-item ${!tab?'active':''}">
       <i class="fas fa-home"></i> ${moduleNames[module]||module}
     </span>`;
@@ -386,26 +493,66 @@ const App = (() => {
     const salut  = heure < 12 ? 'Bonjour' : heure < 18 ? 'Bon après-midi' : 'Bonsoir';
     const content = document.getElementById('page-content');
 
-    if (!annee) {
-      content.innerHTML = `
-        <div class="welcome-banner"><div class="welcome-text"><h2>${salut}, ${prenom} !</h2><p>Aucune année scolaire active</p></div>
-        <div class="welcome-icon"><i class="fas fa-graduation-cap"></i></div></div>
-        <div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i><div><strong>Aucune année scolaire active</strong><br>
-        Ouvrez ou créez une année dans <a href="#" onclick="App.navigate('parametrage','annees')" style="text-decoration:underline">Paramétrage → Années scolaires</a>.</div></div>`;
+    const ecole = DB.getEcole(), configure = DB.etablissementConfigure(), gerant = DB.peut('ecole.modifier');
+    const banniere = sous => `<div class="welcome-banner"><div class="welcome-text"><h2>${salut}, ${esc(prenom)} !</h2><p>${sous}</p></div>
+      <div class="welcome-icon gs-welcome-embleme"><img src="assets/gest-school-embleme-180.png" alt=""></div></div>`;
+    if (!configure || !annee) {
+      const etapes = [
+        ['Identité de l\'établissement', configure || String(ecole.nom || '').trim().length >= 2, 1],
+        ['Année scolaire et clé de licence', !!annee, 2],
+        ['Classes et niveaux', !!annee && DB.getClasses(annee.id).length > 0, 3]
+      ];
+      content.innerHTML = `${banniere(configure ? 'Aucune année scolaire active' : 'Bienvenue dans GEST SCHOOL')}
+        <div class="gs-vide">
+          <div class="gs-vide-icone"><i class="fas fa-${configure ? 'calendar-plus' : 'school'}"></i></div>
+          <h3>${configure ? 'Aucune année scolaire active' : 'Configurez votre établissement pour commencer'}</h3>
+          <p>${configure ? 'Créez ou ouvrez une année scolaire pour enregistrer les classes, les élèves, les notes et les bulletins.'
+            : 'Aucune donnée n\'est encore enregistrée. L\'assistant de configuration vous guide pas à pas : identité, année scolaire et classes.'}</p>
+          ${gerant ? `<div class="gs-vide-actions">${configure
+            ? `<button class="btn btn-primary" onclick="App.navigate('parametrage','annees')"><i class="fas fa-calendar-plus"></i> Créer une année scolaire</button>`
+            : `<button class="btn btn-primary" onclick="Assistant.ouvrir()"><i class="fas fa-magic"></i> Lancer l'assistant de configuration</button>`}
+            <a class="btn btn-secondary" href="GUIDE-PROCEDURES.html" target="_blank" rel="noopener"><i class="fas fa-book"></i> Guide de démarrage</a></div>`
+          : '<div class="alert alert-info" style="max-width:520px;margin:1rem auto 0"><i class="fas fa-info-circle"></i><div>La configuration est réservée à l\'administrateur de l\'établissement.</div></div>'}
+          ${!configure ? `<div class="gs-vide-etapes">${etapes.map(([lib, ok, k]) => `<div class="${ok ? 'ok' : ''}" ${gerant ? `onclick="Assistant.ouvrir(${k})" style="cursor:pointer"` : ''}><i class="fas ${ok ? 'fa-check-circle' : 'fa-circle'}"></i> ${lib}</div>`).join('')}</div>` : ''}
+        </div>`;
       return;
     }
 
-    const cats = DB.getCategories();
-    const periodes = DB.getPeriodesParNumero(state.dash.categorie || null);
-    if (!state.dash.periode || !periodes.some(p => p.numero === DB.getPeriodeById(state.dash.periode)?.numero)) {                       // par défaut : dernière période contenant des notes
+    const cats = DB.getCategories(annee.id);
+    if (state.dash.categorie && !cats.some(c => c.id === +state.dash.categorie)) state.dash.categorie = '';       // niveau d'une autre année
+    const periodes = DB.getPeriodesParNumero(state.dash.categorie || null, annee.id);
+    if (!periodes.length) {
+      content.innerHTML = `<div class="welcome-banner"><div class="welcome-text"><h2>${salut}, ${prenom} !</h2><p>Année scolaire <strong>${esc(annee.annee)}</strong></p></div>
+        <div class="welcome-icon"><i class="fas fa-graduation-cap"></i></div></div>
+        <div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i><div><strong>Aucune période configurée pour ${esc(annee.annee)}</strong><br>
+        Configurez l'année dans <a href="#" onclick="App.navigate('parametrage','periodes')" style="text-decoration:underline">Paramétrage → Périodes</a>.</div></div>`;
+      return;
+    }
+    if (!state.dash.periode || DB.getPeriodeById(state.dash.periode)?.id_annee !== annee.id || !periodes.some(p => p.numero === DB.getPeriodeById(state.dash.periode)?.numero)) {                       // par défaut : dernière période contenant des notes
       state.dash.periode = [...periodes].reverse().find(p => DB.indicateursDashboard(annee.id, p.id).avec_resultat > 0)?.id || periodes[0].id;
+    }
+    // aucun élève inscrit : pas de graphiques ni de statistiques vides — un état vide avec les actions utiles
+    if (!DB.getInscriptions({ id_annee: annee.id }).length) {
+      content.innerHTML = `${banniere(`Année scolaire <strong>${esc(annee.annee)}</strong>`)}
+        ${miseEnRoute(annee)}
+        <div class="gs-vide">
+          <div class="gs-vide-icone"><i class="fas fa-user-graduate"></i></div>
+          <h3>Aucun élève inscrit pour ${esc(annee.annee)}</h3>
+          <p>Les statistiques et résultats apparaîtront dès les premières inscriptions.</p>
+          <div class="gs-vide-actions">
+            ${DB.peut('eleves.creer') ? `<button class="btn btn-primary" onclick="App.navigate('scolarite','eleves','nouveau')"><i class="fas fa-user-plus"></i> Nouvel élève</button>` : ''}
+            ${DB.peut('inscriptions.creer') ? `<button class="btn btn-secondary" onclick="App.navigate('scolarite','inscriptions','nouvelle')"><i class="fas fa-clipboard-check"></i> Inscrire</button>
+              <button class="btn btn-secondary" onclick="App.navigate('scolarite','reinscription')"><i class="fas fa-user-check"></i> Réinscrire</button>` : ''}
+            ${DB.peut('classes.voir') ? `<button class="btn btn-secondary" onclick="App.navigate('parametrage','classes')"><i class="fas fa-chalkboard"></i> Classes</button>` : ''}
+          </div>
+        </div>`;
+      return;
     }
     const D = DB.indicateursDashboard(annee.id, state.dash.periode, state.dash.categorie || null);
     const per = periodes.find(p => p.numero === DB.getPeriodeById(state.dash.periode)?.numero) || periodes[0];
     const fmt1 = v => v === null || v === undefined ? '—' : v.toFixed(1).replace('.', ',');
     const nbEvals = DB.getEvaluations({ id_annee: annee.id }).filter(e => per.ids.includes(e.id_periode)).length;
-    const journal = DB.getJournal().slice(0, 6);
-    const admins  = DB.getAdmins();
+    const journal = DB.peut('journal.voir') ? DB.getJournal().slice(0, 6) : [];      // activité récente : réservée aux comptes autorisés à consulter le journal
     const colorOf = p => p === null ? 'var(--text-muted)' : p >= 50 ? 'var(--success)' : 'var(--danger)';
     const hasData = D.avec_resultat > 0;
 
@@ -427,6 +574,7 @@ const App = (() => {
         </div>
         <div class="welcome-icon"><i class="fas fa-graduation-cap"></i></div>
       </div>
+      ${miseEnRoute(annee)}
 
       <div class="filter-bar">
         <label><i class="fas fa-calendar-check"></i> Période
@@ -495,7 +643,7 @@ const App = (() => {
           <button class="btn btn-sm btn-outline" onclick="App.navigate('resultats','rapports')"><i class="fas fa-file-alt"></i> Rapports</button></div>
         ${buildTable([
           { label: 'Classe', render: c => `<strong>${c.nom}</strong> <span class="badge badge-blue">${c.categorie}</span>` },
-          { label: 'Effectif', render: c => c.effectif },
+          { label: 'Effectif (salles)', render: c => { const ss = DB.getSalles({ id_classe: c.id }), an = DB.getAnneeById(DB.getClasseById(c.id)?.id_annee)?.id; return `<strong>${c.effectif}</strong>${ss.length ? '<br><small style="color:var(--text-muted)">' + ss.map(x => esc(x.nom) + ' : ' + DB.getNbInscrits(c.id, an, x.id) + (x.capacite ? '/' + x.capacite : '')).join(' · ') + '</small>' : ''}`; } },
           { label: 'Moyenne', render: c => c.moyenne === null ? '—' : `<strong>${fmt1(c.moyenne)}</strong>/${c.bareme}` },
           { label: 'Réussite', render: c => c.taux === null ? '—' : `<span style="color:${colorOf(c.taux)};font-weight:700">${c.taux >= 50 ? '▲' : '▼'} ${fmt1(c.taux)} %</span> <small style="color:var(--text-muted)">(${c.admis}/${c.avec_resultat})</small>` },
           { label: 'Saisie', render: c => `<div style="display:flex;align-items:center;gap:.4rem"><div class="progress-bar" style="width:60px"><div class="progress-fill blue" style="width:${c.saisie}%"></div></div>${c.saisie} %</div>` }
@@ -513,10 +661,40 @@ const App = (() => {
         <div class="card-header"><div class="card-title"><i class="fas fa-history"></i> Activité récente</div>
           <button class="btn btn-sm btn-secondary" onclick="App.navigate('administration','journal')">Tout voir</button></div>
         <div class="activity-list">${journal.map(j => {
-          const admin = admins.find(a => a.id === j.id_admin);
+          const nomAuteur = j.id_admin ? DB.nomCompte(j.id_admin) : '';
           return `<div class="activity-item"><div class="activity-dot"></div><div class="activity-content"><p>${j.description}</p>
-            <span>${admin ? admin.prenom + ' ' + admin.nom : 'Système'} — ${formatDate(j.date, true)}</span></div></div>`; }).join('') || '<div class="table-empty"><p>Aucune activité</p></div>'}</div>
+            <span>${esc(nomAuteur || 'Système')} — ${formatDate(j.date, true)}</span></div></div>`; }).join('') || '<div class="table-empty"><p>Aucune activité</p></div>'}</div>
       </div>`;
+  }
+
+  /**
+   * Mise en route de l'année : étapes vérifiées automatiquement dans les données, avec un bouton vers l'écran concerné.
+   * La carte disparaît quand tout est fait (ou si l'utilisateur la masque pour la session).
+   */
+  function miseEnRoute(annee) {
+    if (sessionStorage.getItem('ibk_mise_en_route_masquee') === String(annee.id)) return '';
+    const e = DB.getEcole(), classes = DB.getClasses(annee.id);
+    const etapes = [
+      ['Renseigner l\'établissement (nom, logo, directeurs)', !!(e.nom && e.logo && e.directeur_etudes), "App.navigate('parametrage','ecole')", 'ecole.voir'],
+      ['Créer les classes de l\'année', classes.length > 0, "App.navigate('parametrage','classes','nouvelle')", 'classes.voir'],
+      ['Affecter les matières aux classes (coefficients)', classes.length > 0 && classes.every(c => DB.getClasseMatieres(c.id).length > 0), "App.navigate('parametrage','matieres','affectations')", 'matieres.voir'],
+      ['Inscrire les élèves', DB.getInscriptions({ id_annee: annee.id }).length > 0, "App.navigate('scolarite','inscriptions','nouvelle')", 'inscriptions.voir'],
+      ['Saisir les premières notes', DB.getEvaluations({ id_annee: annee.id }).some(ev => DB.getNotes({ id_evaluation: ev.id }).length), "App.navigate('pedagogie','notes')", 'notes.voir'],
+      ['Lier le fichier database.txt (copie de sécurité sur l\'ordinateur)', !!DB.linked, 'App.lierBaseDeDonnees()', null]
+    ].filter(x => !x[3] || DB.peut(x[3]));
+    const faites = etapes.filter(x => x[1]).length;
+    if (faites === etapes.length) return '';
+    return `<div class="card" style="margin-bottom:1.25rem">
+      <div class="card-header"><div><div class="card-title"><i class="fas fa-list-check"></i> Mise en route de l'année ${esc(annee.annee)}</div>
+        <div class="card-subtitle">${faites} / ${etapes.length} étape(s) terminée(s) — cliquez sur « Faire » pour ouvrir le bon écran</div></div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap"><a class="btn btn-sm btn-secondary" href="GUIDE-PROCEDURES.html" target="_blank" rel="noopener"><i class="fas fa-book"></i> Guide</a>
+          <button class="btn btn-sm btn-ghost" title="Masquer pour cette session" onclick="sessionStorage.setItem('ibk_mise_en_route_masquee','${annee.id}');App.navigate('dashboard')"><i class="fas fa-times"></i></button></div></div>
+      <div class="progress-bar" style="margin-bottom:.75rem"><div class="progress-fill green" style="width:${Math.round(faites / etapes.length * 100)}%"></div></div>
+      ${etapes.map(([lib, ok, action], k) => `<div style="display:flex;align-items:center;gap:.75rem;padding:.45rem 0;border-bottom:1px solid var(--border)">
+        <i class="fas ${ok ? 'fa-check-circle' : 'fa-circle'}" style="color:${ok ? 'var(--success)' : 'var(--text-light)'};font-size:1.05rem"></i>
+        <span style="flex:1;${ok ? 'color:var(--text-muted);text-decoration:line-through' : 'font-weight:600'}">${k + 1}. ${esc(lib)}</span>
+        ${ok ? '' : `<button class="btn btn-sm btn-primary" onclick="${action}">Faire</button>`}</div>`).join('')}
+    </div>`;
   }
 
   /* ── éléments de graphique (SVG/HTML, aucune dépendance) ── */
@@ -556,6 +734,28 @@ const App = (() => {
   }
 
   function setDash(key, val) { state.dash[key] = val === '' ? '' : +val; renderDashboard(); }
+
+  /** Données modifiées dans un autre onglet ou une autre fenêtre : l'écran courant est reconstruit (sauf saisie de notes ou fenêtre ouverte) */
+  let _extTimer = null;
+  function actualiserApresChangementExterne() {
+    clearTimeout(_extTimer);
+    _extTimer = setTimeout(() => {
+      if (!state.user || !state.module || state.module === 'dashboard') return;
+      if (state.module === 'pedagogie' && state.tab === 'notes') return;
+      if (document.getElementById('modal-overlay') && !document.getElementById('modal-overlay').classList.contains('hidden')) return;
+      navigate(state.module, state.tab, state.subtab);
+      toast('info', 'Données actualisées', 'Des modifications faites dans une autre fenêtre ont été prises en compte.', 3500);
+    }, 300);
+  }
+  /** Anti-double soumission : une même action (clé) n'est exécutée qu'une fois pendant le délai (double clic, Entrée répétée) */
+  const _soumissions = new Map();
+  function uneFois(cle, fn, ms = 1500) {
+    const t = Date.now();
+    if ((_soumissions.get(cle) || 0) > t) return undefined;
+    _soumissions.set(cle, t + ms);
+    try { return fn(); } catch (e) { _soumissions.delete(cle); throw e; }
+  }
+  const liberer = cle => _soumissions.delete(cle);
 
   let _dashTimer = null;
   function scheduleDashRefresh() {
@@ -603,7 +803,7 @@ const App = (() => {
     // Attacher le callback après injection dans le DOM
     setTimeout(() => {
       const btn = document.getElementById('confirm-ok-btn');
-      if (btn) btn.onclick = () => { App.closeModal(); if (_confirmCallback) _confirmCallback(); _confirmCallback = null; };
+      if (btn) btn.onclick = () => { btn.disabled = true; App.closeModal(); const cb = _confirmCallback; _confirmCallback = null; if (cb) cb(); };   // une seule exécution, même en cas de double clic
     }, 30);
   }
 
@@ -748,7 +948,7 @@ const App = (() => {
   /** Au démarrage : reconnecte le fichier database.txt mémorisé, sinon invite à le lier */
   async function checkStorage() {
     let state = 'none';
-    try { state = await DB.restoreFileHandle(); } catch (e) { console.warn('[IBK] stockage', e); }
+    try { state = await DB.restoreFileHandle(); } catch (e) { console.warn('[GEST SCHOOL] stockage', e); }
     if (state === 'linked') {
       clearInterval(window._dbSyncInterval);
       window._dbSyncInterval = setInterval(() => { if (DB.pendingWrite) DB.syncToFile(); }, 30000);
@@ -771,7 +971,7 @@ const App = (() => {
     document.getElementById('page-content').before(el);
 
     // première ouverture : proposition unique de créer et lier le fichier de données (un navigateur exige ce clic ; ensuite la liaison est permanente)
-    if (state === 'none' && !localStorage.getItem('ibkschool_stockage_propose')) {
+    if (state === 'none' && !localStorage.getItem('ibkschool_stockage_propose') && (DB.etablissementConfigure() || !DB.peut('ecole.modifier'))) {   // pendant la configuration initiale, l'assistant le propose
       try { localStorage.setItem('ibkschool_stockage_propose', '1'); } catch { /* rien */ }
       openModal('Fichier de données', `
         <div style="text-align:center;padding:.5rem 0">
@@ -911,6 +1111,26 @@ const App = (() => {
   /** Échappe le HTML d'une valeur saisie par l'utilisateur */
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
 
+  /* ── Classes et salles : libellés et listes communs à tous les écrans ── */
+  /** « 7ème Année — 7ème A » (ou le nom de la classe seule) */
+  function libClasseSalle(classe, salle) { return classe ? esc(classe.nom) + (salle ? ' — ' + esc(salle.nom) : '') : '—'; }
+  /** Options « classe » / « classe — salle » (valeur « idClasse » ou « idClasse:idSalle ») ; une classe à salles n'est proposée que par ses salles */
+  function optionsClasseSalle(classes, id_annee, sel) {
+    return classes.map(c => {
+      const salles = DB.getSalles({ id_classe: c.id, actives: true });
+      if (!salles.length) return `<option value="${c.id}" ${sel?.id_classe === c.id ? 'selected' : ''}>${esc(c.nom)} (${DB.getNbInscrits(c.id, id_annee)} inscrit(s))</option>`;
+      return `<optgroup label="${esc(c.nom)}">${salles.map(s => { const n = DB.getNbInscrits(c.id, id_annee, s.id), plein = s.capacite && n >= s.capacite && sel?.id_salle !== s.id;
+        return `<option value="${c.id}:${s.id}" ${sel?.id_classe === c.id && sel?.id_salle === s.id ? 'selected' : ''} ${plein ? 'disabled' : ''}>${esc(c.nom)} — ${esc(s.nom)} (${n}${s.capacite ? '/' + s.capacite : ''})${plein ? ' — complète' : ''}</option>`; }).join('')}</optgroup>`;
+    }).join('');
+  }
+  const lireClasseSalle = v => { const [c, s] = String(v || '').split(':'); return [+c || null, +s || null]; };
+  /** Filtre « Salle » : uniquement les salles de la classe choisie (sinon toutes les salles de l'année) */
+  function optionsSalles(id_annee, id_classe, sel) {
+    const l = DB.getSalles(id_classe ? { id_classe } : { id_annee });
+    return `<option value="">Toutes les salles</option>` + l.map(s => `<option value="${s.id}" ${+sel === s.id ? 'selected' : ''}>${id_classe ? '' : esc(DB.getClasseById(s.id_classe)?.nom || '') + ' — '}${esc(s.nom)}</option>`).join('')
+      + (id_classe && l.length ? `<option value="aucune" ${sel === 'aucune' ? 'selected' : ''}>Sans salle</option>` : '');
+  }
+
   /* ── Génération tableau HTML générique ── */
   function buildTable(columns, rows, emptyMsg = 'Aucune donnée') {
     if (!rows || !rows.length) {
@@ -929,6 +1149,9 @@ const App = (() => {
 
   /* ── Rendu tabs ── */
   function buildTabs(tabs, activeTab, onClickPrefix = '') {
+    // onglets d'un module : seuls ceux autorisés par le rôle sont affichés (ex. « Administration.switchTab » → administration:<onglet>)
+    const mod = (/^(\w+)\.switchTab$/.exec(onClickPrefix) || [])[1]?.toLowerCase();
+    if (mod) tabs = tabs.filter(t => { const p = permRoute(mod, t.id); return !p || DB.peut(p); });
     return `<div class="tabs-nav">
       ${tabs.map(t => `
         <button class="tab-btn ${t.id === activeTab ? 'active' : ''}"
@@ -985,15 +1208,18 @@ const App = (() => {
      EXPORT PUBLIC
   ════════════════════════════════════════════════════ */
   return {
-    init, navigate, logout, busy, choisirEcole, remplirEcoles, toggleSidebar, toggleNavGroup,
+    init, navigate, logout, busy, toggleSidebar, toggleNavGroup,
     toggleTheme, toggleNotifications, toggleUserMenu, clearNotifications,
     openModal, closeModal, confirmModal,
     toast, addNotification,
     updateYearUI, changerAnneeVue, filtrerMenu, lierBaseDeDonnees, checkStorage, removeStorageBanner,
+    appliquerCouleurs, variablesCouleurs, COULEURS_DEFAUT, autoriser, monCompte, enregistrerMonCompte,
     // Helpers exposés aux modules
-    buildTable, buildTabs, paginate, buildPagination,
+    buildTable, buildTabs, paginate, buildPagination, libClasseSalle, optionsClasseSalle, lireClasseSalle, optionsSalles,
     formatDate, formatNote, getMention, getMentionClass, avatar, readImage, esc, setDash,
     getInitials, getRoleLabel, logAction, hasRole, isSuperAdmin,
+    uneFois, liberer,
+    aPropos, MARQUE, VERSION, appliquerMarque,
     get user() { return state.user; },
     get currentModule() { return state.module; },
     get currentTab() { return state.tab; }

@@ -1,0 +1,9 @@
+{
+  "indexes": [
+    { "collectionGroup": "evenements", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "installation_id", "order": "ASCENDING" }, { "fieldPath": "recu_le", "order": "DESCENDING" } ] },
+    { "collectionGroup": "evenements", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "client_id", "order": "ASCENDING" }, { "fieldPath": "recu_le", "order": "DESCENDING" } ] },
+    { "collectionGroup": "journal", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "cible_id", "order": "ASCENDING" }, { "fieldPath": "horodatage", "order": "DESCENDING" } ] },
+    { "collectionGroup": "versions", "queryScope": "COLLECTION", "fields": [ { "fieldPath": "produit_id", "order": "ASCENDING" }, { "fieldPath": "statut", "order": "ASCENDING" } ] }
+  ],
+  "fieldOverrides": []
+}

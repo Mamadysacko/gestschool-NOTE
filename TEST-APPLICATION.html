@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tests de l'application — GEST SCHOOL</title>
+<style>
+  :root { --bleu:#1e3a5f; --accent:#3b82f6; --vert:#16a34a; --rouge:#dc2626; --orange:#d97706; --fond:#f0f4f8; --carte:#fff; --bord:#e2e8f0; --texte:#0f172a; --gris:#64748b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI', system-ui, sans-serif; background:var(--fond); color:var(--texte); line-height:1.5; }
+  header { background:linear-gradient(135deg, #132843, var(--bleu)); color:#fff; padding:22px 28px; }
+  header h1 { margin:0 0 4px; font-size:22px; } header p { margin:0; opacity:.85; font-size:14px; }
+  main { max-width:1100px; margin:0 auto; padding:20px 16px 60px; }
+  .barre { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:14px 16px; margin-bottom:16px; position:sticky; top:0; z-index:5; box-shadow:0 2px 8px rgba(0,0,0,.05); }
+  button { font:inherit; border:0; border-radius:8px; padding:9px 16px; cursor:pointer; font-weight:600; }
+  .principal { background:var(--accent); color:#fff; } .principal:disabled { opacity:.5; cursor:wait; }
+  .secondaire { background:var(--fond); border:1px solid var(--bord); color:var(--texte); }
+  .bilan { margin-left:auto; display:flex; gap:8px; flex-wrap:wrap; font-weight:700; }
+  .pastille { padding:5px 12px; border-radius:99px; font-size:13px; }
+  .ok { background:#dcfce7; color:var(--vert); } .ko { background:#fee2e2; color:var(--rouge); } .attente { background:#e0e7ff; color:#4338ca; }
+  .progression { height:6px; background:var(--bord); border-radius:99px; overflow:hidden; flex-basis:100%; }
+  .progression div { height:100%; width:0; background:var(--accent); transition:width .2s; }
+  .info { background:#eff6ff; border:1px solid #bfdbfe; border-radius:10px; padding:12px 14px; font-size:14px; margin-bottom:16px; }
+  .alerte { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; border-radius:10px; padding:12px 14px; font-size:14px; margin-bottom:16px; display:none; }
+  .suite { background:var(--carte); border:1px solid var(--bord); border-radius:12px; margin-bottom:12px; overflow:hidden; }
+  .suite > h2 { margin:0; padding:12px 16px; font-size:16px; display:flex; align-items:center; gap:10px; border-bottom:1px solid var(--bord); background:#f8fafc; }
+  .suite > h2 .compte { margin-left:auto; font-size:13px; }
+  .suite > p { margin:0; padding:8px 16px 0; color:var(--gris); font-size:13px; }
+  ul.tests { list-style:none; margin:0; padding:8px 16px 12px; }
+  ul.tests li { display:flex; gap:10px; padding:6px 0; border-bottom:1px dashed var(--bord); font-size:14px; }
+  ul.tests li:last-child { border-bottom:0; }
+  .etat { width:22px; flex-shrink:0; font-weight:800; text-align:center; }
+  .etat.ok, .etat.ko, .etat.attente { background:none; }
+  .detail { display:block; color:var(--rouge); font-size:12.5px; margin-top:2px; font-family:Consolas, monospace; white-space:pre-wrap; }
+  h2.titre { font-size:19px; margin:30px 0 6px; } p.sous { color:var(--gris); margin:0 0 14px; font-size:14px; }
+  .manuel { background:var(--carte); border:1px solid var(--bord); border-radius:12px; padding:6px 16px 12px; margin-bottom:12px; }
+  .manuel h3 { font-size:15px; margin:12px 0 6px; }
+  .manuel label { display:flex; gap:10px; align-items:flex-start; padding:6px 0; font-size:14px; border-bottom:1px dashed var(--bord); cursor:pointer; }
+  .manuel label:last-child { border-bottom:0; }
+  .manuel input { margin-top:4px; width:16px; height:16px; flex-shrink:0; }
+  .manuel em { color:var(--gris); font-style:normal; display:block; font-size:12.5px; }
+  @media print { .barre button, .no-print { display:none !important; } .barre { position:static; box-shadow:none; } header { background:#1e3a5f !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; } .suite, .manuel { break-inside:avoid; } }
+</style>
+<script>
+/* Isolation : le stockage du navigateur est remplacé par une mémoire temporaire AVANT de charger l'application.
+   Si l'isolation échoue, l'application n'est pas chargée du tout : vos données restent intouchables. */
+(function () {
+  try { window.__stockageReel = window.localStorage; } catch (e) { window.__stockageReel = null; }
+  function mem() { var m = new Map(); return { getItem: function (k) { return m.has(k) ? m.get(k) : null; }, setItem: function (k, v) { m.set(k, String(v)); },
+    removeItem: function (k) { m.delete(k); }, clear: function () { m.clear(); }, key: function (i) { return Array.from(m.keys())[i] || null; }, get length() { return m.size; } }; }
+  var ls = mem(), ss = mem();
+  try { Object.defineProperty(window, 'localStorage', { value: ls, configurable: true }); } catch (e) {}
+  try { Object.defineProperty(window, 'sessionStorage', { value: ss, configurable: true }); } catch (e) {}
+  try { Object.defineProperty(window, 'indexedDB', { value: undefined, configurable: true }); } catch (e) {}
+  window.__isole = window.localStorage === ls && window.sessionStorage === ss && typeof indexedDB === 'undefined';
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  window.App = { esc: esc, toast: function () {}, user: null, logAction: function () {}, closeModal: function () {}, openModal: function () {}, avatar: function () { return ''; },
+    formatDate: function (d) { return String(d || ''); }, changerAnneeVue: function (id) { DB.setAnneeVue(id); }, navigate: function () {}, autoriser: function (p) { DB.exiger(p); return true; } };
+  if (window.__isole) ['tests/donnees-demo.js', 'data.js', 'modules/documents.js', 'modules/bulletin.js', 'modules/fiches.js']
+    .forEach(function (f) { document.write('<script src="' + f + '"><' + '/script>'); });
+})();
+</script>
+</head>
+<body>
+<header>
+  <h1>Tests de l'application de gestion scolaire</h1>
+  <p>Vérifiez vous-même, en un clic, que toutes les fonctionnalités marchent correctement.</p>
+</header>
+<main>
+  <div class="info"><strong>Vos données ne sont pas touchées.</strong> Les tests utilisent une base de démonstration créée en mémoire (recréée à chaque série) : le stockage réel du navigateur n'est jamais ouvert en écriture.
+    La page vérifie avant et après les tests que la base réelle de l'application (stockage du navigateur) n'a pas changé.
+    Ouvrez ce fichier dans <strong>Chrome</strong> ou <strong>Edge</strong>, depuis le dossier de l'application (à côté de <code>index.html</code>).</div>
+  <div class="alerte" id="alerte"></div>
+
+  <div class="barre">
+    <button class="principal" id="lancer" onclick="Tests.lancer()">▶ Lancer tous les tests</button>
+    <button class="secondaire" onclick="window.print()">🖨 Imprimer le rapport</button>
+    <button class="secondaire" onclick="location.href='index.html'">↩ Ouvrir l'application</button>
+    <div class="bilan"><span class="pastille attente" id="b-total">0 test</span><span class="pastille ok" id="b-ok">0 réussi</span><span class="pastille ko" id="b-ko">0 échec</span></div>
+    <div class="progression"><div id="prog"></div></div>
+  </div>
+
+  <div id="suites"></div>
+
+  <h2 class="titre">Vérifications manuelles dans l'application</h2>
+  <p class="sous">À faire une fois, dans l'application (bouton « Ouvrir l'application »), avec le compte <strong>admin</strong>. Cochez au fur et à mesure ; « Imprimer le rapport » garde la trace de vos vérifications.</p>
+  <div id="manuel"></div>
+  <div id="ped-content" hidden></div><div id="res-content" hidden></div>
+  <p class="sous" style="margin-top:20px">Procédures détaillées : <a href="GUIDE-PROCEDURES.html">Guide des procédures</a>.</p>
+</main>
+
+<script>
+/* ════════════════════════════════════════════════════════════════
+   MOTEUR DE TEST : environnements isolés (iframe + stockage en mémoire), assertions, affichage
+════════════════════════════════════════════════════════════════ */
+const Tests = (() => {
+  const CLE_BASE = 'ibkschool_db';
+  /** Environnement de test : base de démonstration NEUVE, en mémoire (le stockage réel n'est jamais utilisé) */
+  async function environnement() {
+    if (!window.__isole) throw new Error('Isolation impossible dans ce navigateur : tests annulés pour protéger vos données. Utilisez Chrome ou Edge.');
+    if (typeof DB === 'undefined' || typeof Fiches === 'undefined' || typeof Bulletin === 'undefined')
+      throw new Error("Le moteur de l'application ne s'est pas chargé : ouvrez ce fichier depuis le dossier de l'application, à côté de index.html.");
+    DB._reinitialiserPourTests();
+    // licence : la page isolée utilise des clés de démonstration (TEST-0001 … TEST-0010), acceptées uniquement ici
+    if (!DB.__licenceTest) { const o = DB.createAnnee; DB.createAnnee = (d = {}, op = {}) => {
+        if (op.cle_licence !== undefined || d.cle_licence !== undefined) return o(d, op);
+        let reg = []; try { reg = JSON.parse(localStorage.getItem('ibkschool_licences_utilisees')) || []; } catch (e) { /* vide */ }
+        const k = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].find(i => !reg.some(u => u.n === 1000 + i)); return o(d, { ...op, cle_licence: 'TEST-' + String(k || 0).padStart(4, '0') }); };
+      DB.__licenceTest = true; }
+    return { W: window, DB, Fiches, Bulletin };
+  }
+  const fermer = () => {};
+
+  /* ── assertions ── */
+  class Echec extends Error {}
+  const vrai = (v, msg) => { if (!v) throw new Echec(msg || 'condition non vérifiée'); };
+  const egal = (a, b, msg) => { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Echec((msg ? msg + ' : ' : '') + 'obtenu ' + x + ', attendu ' + y); };
+  function refuse(fn, motif, msg) {
+    try { fn(); } catch (e) { if (motif && !motif.test(e.message)) throw new Echec((msg || 'refus') + ' — message inattendu : ' + e.message); return e; }
+    throw new Echec((msg || 'opération') + ' : aurait dû être refusée');
+  }
+  const connecter = (DB, u, p) => { const r = DB.loginAttempt(u, p); if (!r.ok) throw new Echec('connexion de « ' + u + ' » impossible : ' + r.msg); return r.admin; };
+  /** Inscrit un élève et saisit TOUTES ses notes avec la valeur v (sa moyenne annuelle vaut alors v) */
+  function eleveAvecNotes(DB, idAnnee, nomClasse, v, prenom) {
+    const c = DB.getClasses(idAnnee).find(x => x.nom === nomClasse);
+    const e = DB.createEleve({ prenom: prenom || 'Test', nom: 'Élève' + Math.random().toString(36).slice(2, 6), sexe: 'F' });
+    const i = DB.createInscription({ id_eleve: e.id, id_annee: idAnnee, id_classe: c.id });
+    if (v !== null) DB.getPeriodes(c.id_categorie).forEach(p => DB.getTypesEval(c.id_categorie).forEach(t => {
+      const ev = DB.getOrCreateEvaluation(c.id, idAnnee, p.id, t.id);
+      DB.saveNotes(ev.id, DB.getClasseMatieres(c.id).map(cm => ({ id_classe_matiere: cm.id, id_inscription: i.id, valeur: v })));
+    }));
+    return { e, i, c };
+  }
+  const TOUT = { categories: true, periodes: true, types: true, classes: true, matieres: true, affectations: true };
+
+  /* ── affichage ── */
+  let total = 0, reussis = 0, echecs = 0, prevus = 0;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function majBilan() {
+    $('b-total').textContent = total + ' test' + (total > 1 ? 's' : '');
+    $('b-ok').textContent = reussis + ' réussi' + (reussis > 1 ? 's' : '');
+    $('b-ko').textContent = echecs + ' échec' + (echecs > 1 ? 's' : '');
+    $('prog').style.width = prevus ? Math.round(total / prevus * 100) + '%' : '0';
+  }
+  function carteSuite(s, k) {
+    const d = document.createElement('section'); d.className = 'suite'; d.id = 'suite-' + k;
+    d.innerHTML = '<h2>' + esc(s.titre) + '<span class="compte pastille attente">' + s.tests.length + ' test(s)</span></h2><p>' + esc(s.but) + '</p><ul class="tests">' +
+      s.tests.map((t, j) => '<li id="t-' + k + '-' + j + '"><span class="etat attente">•</span><span>' + esc(t[0]) + '</span></li>').join('') + '</ul>';
+    return d;
+  }
+
+  async function lancer() {
+    const bouton = $('lancer'); bouton.disabled = true; bouton.textContent = '⏳ Tests en cours…';
+    $('alerte').style.display = 'none';
+    total = reussis = echecs = 0; prevus = SUITES.reduce((a, s) => a + s.tests.length, 0);
+    const host = $('suites'); host.innerHTML = ''; SUITES.forEach((s, k) => host.appendChild(carteSuite(s, k))); majBilan();
+    let avant = null; try { avant = window.__stockageReel && window.__stockageReel.getItem(CLE_BASE); } catch (e) { /* stockage indisponible */ }
+    for (let k = 0; k < SUITES.length; k++) {
+      const s = SUITES[k]; let env = null, ok = 0;
+      try { env = await environnement(); if (s.preparer) await s.preparer(env); }
+      catch (e) { $('alerte').textContent = e.message; $('alerte').style.display = 'block'; }
+      for (let j = 0; j < s.tests.length; j++) {
+        const li = $('t-' + k + '-' + j), [nom, fn] = s.tests[j];
+        try {
+          if (!env) throw new Echec('environnement indisponible');
+          await fn(env); ok++; reussis++;
+          li.querySelector('.etat').className = 'etat ok'; li.querySelector('.etat').textContent = '✔';
+        } catch (e) {
+          echecs++; li.querySelector('.etat').className = 'etat ko'; li.querySelector('.etat').textContent = '✘';
+          li.querySelector('span:last-child').insertAdjacentHTML('beforeend', '<span class="detail">' + esc(e.message) + '</span>');
+        }
+        total++; majBilan();
+        await new Promise(r => setTimeout(r, 0));
+      }
+      const c = $('suite-' + k).querySelector('.compte'); c.className = 'compte pastille ' + (ok === s.tests.length ? 'ok' : 'ko'); c.textContent = ok + ' / ' + s.tests.length;
+      fermer(env);
+    }
+    let apres = null; try { apres = window.__stockageReel && window.__stockageReel.getItem(CLE_BASE); } catch (e) { /* idem */ }
+    if (avant !== apres) { $('alerte').textContent = 'Attention : la base réelle a changé pendant les tests (modification faite dans un autre onglet ?).'; $('alerte').style.display = 'block'; }
+    bouton.disabled = false; bouton.textContent = '▶ Relancer les tests';
+    document.title = (echecs ? '✘ ' : '✔ ') + reussis + '/' + total + ' — Tests de l\'application';
+  }
+
+  /* ════════════════════════════════════════════════════════════════
+     SÉRIES DE TESTS
+  ════════════════════════════════════════════════════════════════ */
+  const SUITES = [
+  { titre: '1. Démarrage et connexion', but: 'La base de démonstration se charge, les comptes se connectent, les mots de passe sont protégés.',
+    tests: [
+      ['La base de démonstration est chargée (années, classes, élèves, notes)', ({ DB }) => { const db = DB.load(); vrai(db.annees_scolaires.length >= 2 && db.classes.length >= 12 && db.eleves.length > 0 && db.notes.length > 0); }],
+      ['Connexion du Super Administrateur (admin / admin123)', ({ DB }) => connecter(DB, 'admin', 'admin123')],
+      ['Mauvais mot de passe refusé', ({ DB }) => vrai(!DB.loginAttempt('admin', 'faux').ok)],
+      ['Aucun mot de passe stocké en clair', ({ DB, W }) => { vrai(DB.load().admins.every(a => !('mot_de_passe' in a) && a.mdp_hash)); vrai(!W.localStorage.getItem('ibkschool_db').includes('admin123')); }],
+      ['L\'année sélectionnée par défaut est l\'année en cours', ({ DB }) => egal(DB.getAnneeVue().statut, 'ouverte')]
+    ] },
+  { titre: '2. Années scolaires et reconduction', but: 'Création d\'une année, reprise de la configuration, indépendance entre les années.',
+    preparer: ({ DB }) => connecter(DB, 'admin', 'admin123'),
+    tests: [
+      ['Créer 2026-2027 en reconduisant toute la configuration de 2025-2026', ({ DB }) => { const a = DB.createAnnee({ annee: '2026-2027' }, { reconduction: { id_annee_source: 2, elements: TOUT } }); egal(DB.getClasses(a.id).length, DB.getClasses(2).length, 'classes'); }],
+      ['Matières et coefficients reconduits', ({ DB }) => { const a = DB.getAnnees().find(x => x.annee === '2026-2027'); vrai(DB.getMatieres(a.id).length > 0); const c = DB.getClasses(a.id).find(x => x.nom === '8ème Année'); vrai(DB.getClasseMatieres(c.id).length > 0); }],
+      ['Aucun élève, aucune note recopiés dans la nouvelle année', ({ DB }) => { const a = DB.getAnnees().find(x => x.annee === '2026-2027'); egal(DB.getInscriptions({ id_annee: a.id }).length, 0); egal(DB.getEvaluations({ id_annee: a.id }).length, 0); }],
+      ['Reconduire une seconde fois ne crée aucun doublon', ({ DB }) => { const a = DB.getAnnees().find(x => x.annee === '2026-2027'), n = DB.load().classes.length; DB.reconduireConfiguration(2, a.id, TOUT); egal(DB.load().classes.length, n); }],
+      ['Modifier la nouvelle année ne change pas l\'ancienne', ({ DB }) => { const a = DB.getAnnees().find(x => x.annee === '2026-2027'); DB.setAnneeVue(a.id); const m = DB.getMatieres(a.id).find(x => x.nom === 'Chimie'); DB.updateMatiere(m.id, { nom: 'Chimie générale' }); vrai(DB.getMatieres(2).some(x => x.nom === 'Chimie')); DB.setAnneeVue(null); }],
+      ['Une année identique ne peut pas être créée deux fois', ({ DB }) => refuse(() => DB.createAnnee({ annee: '2026-2027' }), /existe déjà/)],
+      ['Une année clôturée est en lecture seule', ({ DB }) => { DB.setAnneeVue(1); vrai(DB.consultationSeule()); refuse(() => DB.createCategorie({ nom: 'Maternelle', bareme: 10, seuil: 5 }), /clôturée/); DB.setAnneeVue(null); }]
+    ] },
+  { titre: '3. Classes, inscriptions et effectifs', but: 'L\'effectif est calculé automatiquement ; aucun doublon d\'inscription.',
+    preparer: ({ DB }) => connecter(DB, 'admin', 'admin123'),
+    tests: [
+      ['Créer une classe (sans capacité à saisir)', ({ DB }) => { const c = DB.createClasse({ nom: '7ème B', id_annee: 2, id_categorie: 2 }); vrai(c.id && !('capacite' in c)); }],
+      ['L\'effectif suit les inscriptions', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '7ème B'); [1, 2, 3].forEach(k => { const e = DB.createEleve({ prenom: 'Eff' + k, nom: 'Test', sexe: 'M' }); DB.createInscription({ id_eleve: e.id, id_annee: 2, id_classe: c.id }); }); egal(DB.getNbInscrits(c.id), 3); }],
+      ['Un élève ne peut pas être inscrit deux fois la même année', ({ DB }) => { const e = DB.getEffectif(8, 2)[0].eleve; refuse(() => DB.createInscription({ id_eleve: e.id, id_annee: 2, id_classe: 9 }), /déjà inscrit/); }],
+      ['Changement de classe : effectifs mis à jour', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '7ème B'), i = DB.getEffectif(c.id, 2)[0].inscription, n7 = DB.getNbInscrits(7); DB.updateInscription(i.id, { id_classe: 7, motif: 'Erreur de classe' }); egal(DB.getNbInscrits(c.id), 2); egal(DB.getNbInscrits(7), n7 + 1); }],
+      ['Un élève transféré sort de l\'effectif', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '7ème B'), i = DB.getEffectif(c.id, 2)[0].inscription; DB.updateInscription(i.id, { statut: 'transfere', motif: 'Départ' }); egal(DB.getNbInscrits(c.id), 1); }]
+    ] },
+  { titre: '4. Notes, moyennes et classements', but: 'Saisie des notes, barème respecté, moyennes et rangs calculés.',
+    preparer: ({ DB }) => connecter(DB, 'admin', 'admin123'),
+    tests: [
+      ['Saisir une note de composition', ({ DB }) => { const c = DB.getClasseById(8), p = DB.getPeriodes(c.id_categorie)[1], t = DB.getTypesEval(c.id_categorie).find(x => x.code === 'compo');
+        const ev = DB.getOrCreateEvaluation(8, 2, p.id, t.id), cm = DB.getClasseMatieres(8)[0], i = DB.getEffectif(8, 2)[0].inscription; DB.saveNotes(ev.id, [{ id_classe_matiere: cm.id, id_inscription: i.id, valeur: 15 }]);
+        egal(DB.getNotesMap(ev.id).get(cm.id + '|' + i.id), 15); }],
+      ['Une note hors barème est refusée (21/20)', ({ DB }) => { const c = DB.getClasseById(8), p = DB.getPeriodes(c.id_categorie)[1], t = DB.getTypesEval(c.id_categorie).find(x => x.code === 'compo');
+        const ev = DB.getOrCreateEvaluation(8, 2, p.id, t.id), cm = DB.getClasseMatieres(8)[0], i = DB.getEffectif(8, 2)[0].inscription; refuse(() => DB.saveNotes(ev.id, [{ id_classe_matiere: cm.id, id_inscription: i.id, valeur: 21 }]), /hors barème/); }],
+      ['Primaire : notes sur 10', ({ DB }) => egal(DB.getCategorieDeClasse(4).bareme, 10)],
+      ['Moyennes et rangs calculés pour chaque élève', ({ DB }) => { const per = DB.calculerPeriode(8, 2, DB.getPeriodes(DB.getClasseById(8).id_categorie)[0].id); vrai(per.eleves.length > 0 && per.eleves.every(e => e.moyenne_generale !== null && e.rang >= 1)); }],
+      ['Une évaluation verrouillée n\'accepte plus de modification', ({ DB }) => { const ev = DB.getEvaluations({ id_annee: 2, statut: 'verrouillee' })[0]; const n = DB.getNotes({ id_evaluation: ev.id })[0]; refuse(() => DB.saveNotes(ev.id, [{ id_classe_matiere: n.id_classe_matiere, id_inscription: n.id_inscription, valeur: 1 }]), /verrouillée/); }]
+    ] },
+  { titre: '5. Réinscription (A · Réinscrire, B · Retour)', but: 'Situation proposée par la moyenne annuelle, décision explicite, succession des classes, salles, examens, déclaration obligatoire en cas de retour.',
+    preparer: ({ DB }) => { connecter(DB, 'admin', 'admin123');
+      const s = DB.createAnnee({ annee: '2026-2027' }, { reconduction: { id_annee_source: 2, elements: TOUT } });
+      const cl = n => DB.getClasses(s.id).find(c => c.nom === n);
+      DB.setClassesExamen(s.id, [cl('10ème Année').id, cl('12ème Année').id]);
+      DB.updateClasse(cl('12ème Année').id, { succession: { mode: 'fin', codes: [] } });
+      const t = DB.createAnnee({ annee: '2027-2028' }, { reconduction: { id_annee_source: s.id, elements: TOUT } });
+      const c5 = DB.getClasses(t.id).find(c => c.nom === '5ème Année');
+      DB.createSalle({ id_classe: c5.id, nom: '5ème A' }); DB.createSalle({ id_classe: c5.id, nom: '5ème B' });
+      const rev = DB.createEleve({ prenom: 'Revenant', nom: 'Test', sexe: 'F' });
+      DB.createInscription({ id_eleve: rev.id, id_annee: 2, id_classe: DB.getClasses(2).find(c => c.nom === '4ème Année').id });
+      Tests.R = { s, t, rev, A: eleveAvecNotes(DB, s.id, '4ème Année', 7, 'Admis'), B: eleveAvecNotes(DB, s.id, '8ème Année', 8, 'Faible'), C: eleveAvecNotes(DB, s.id, '12ème Année', 15, 'Bachelier'),
+        D: eleveAvecNotes(DB, s.id, '9ème Année', null, 'SansNote'), T: eleveAvecNotes(DB, s.id, '11ème Année', 13, 'Partant') }; },
+    tests: [
+      ['L\'onglet « Passages » n\'existe plus : ses fonctions renvoient vers la Réinscription', ({ DB, W }) => { vrai(typeof W.Passages === 'undefined'); refuse(() => DB.preparerPassages({}), /Réinscription/); }],
+      ['Primaire 7/10 (seuil 5) : situation proposée « passage », choix Passer / Redoubler / Transférer', ({ DB }) => { const d = DB.dossierReinscription(Tests.R.A.e.id, Tests.R.t.id);
+        egal(d.mode, 'normal'); egal(d.proposition, 'passage'); egal(d.actions, ['passage', 'redoublement', 'transfert']); egal(d.successeurs.classes.map(c => c.nom), ['5ème Année']); }],
+      ['Classe à salles : la salle est obligatoire', ({ DB }) => { const R = Tests.R, cl = DB.getClasses(R.t.id).find(c => c.nom === '5ème Année');
+        refuse(() => DB.reinscrire({ id_eleve: R.A.e.id, id_annee: R.t.id, decision: 'passage', id_classe: cl.id }), /salle/i); }],
+      ['Passage : nouvelle inscription en 5ème Année — 5ème A, même matricule, aucune note copiée', ({ DB }) => { const R = Tests.R, cl = DB.getClasses(R.t.id).find(c => c.nom === '5ème Année'), sa = DB.getSalles({ id_classe: cl.id })[0];
+        DB.reinscrire({ id_eleve: R.A.e.id, id_annee: R.t.id, decision: 'passage', id_classe: cl.id, id_salle: sa.id }); const i = DB.getInscriptionEleve(R.A.e.id, R.t.id);
+        egal(i.id_classe, cl.id); egal(i.id_salle, sa.id); egal(DB.getNotes({ id_inscription: i.id }).length, 0); egal(DB.getEleveById(R.A.e.id).matricule, R.A.e.matricule); }],
+      ['Traçabilité : décision, classes et salles d\'origine / destination, année, utilisateur', ({ DB }) => { const p = DB.getPassages({}).find(x => x.id_eleve === Tests.R.A.e.id && x.type === 'reinscription');
+        vrai(p && p.decision === 'passage' && p.id_classe_origine && p.id_classe_destination && p.id_salle_destination && p.id_annee_destination === Tests.R.t.id && p.valide_par && p.id_declaration); }],
+      ['Doublon de réinscription refusé', ({ DB }) => { const R = Tests.R; refuse(() => DB.reinscrire({ id_eleve: R.A.e.id, id_annee: R.t.id, decision: 'passage', id_classe: DB.getClasses(R.t.id)[0].id }), /non autorisée/); }],
+      ['Collège 8/20 : situation proposée « redoublement » ; passer contre la proposition exige un motif', ({ DB }) => { const R = Tests.R, d = DB.dossierReinscription(R.B.e.id, R.t.id), c9 = DB.getClasses(R.t.id).find(c => c.nom === '9ème Année');
+        egal(d.proposition, 'redoublement'); refuse(() => DB.reinscrire({ id_eleve: R.B.e.id, id_annee: R.t.id, decision: 'passage', id_classe: c9.id }), /motif/);
+        DB.reinscrire({ id_eleve: R.B.e.id, id_annee: R.t.id, decision: 'passage', id_classe: c9.id, motif: 'Progrès constatés' }); egal(DB.getInscriptionEleve(R.B.e.id, R.t.id).id_classe, c9.id); }],
+      ['Jamais de classe inférieure ni de même ordre proposée pour un passage', ({ DB }) => { const R = Tests.R, d = DB.dossierReinscription(R.D.e.id, R.t.id), o = d.source.classe.ordre; vrai(d.successeurs.classes.every(c => c.ordre > o)); }],
+      ['Classe d\'examen : aucune réussite déduite de la moyenne ; PV, école, moyenne et rang nationaux obligatoires', ({ DB }) => { const R = Tests.R, d = DB.dossierReinscription(R.C.e.id, R.t.id);
+        vrai(d.examen && d.proposition === null && d.successeurs.fin_cycle);
+        refuse(() => DB.reinscrire({ id_eleve: R.C.e.id, id_annee: R.t.id, decision: 'passage', motif: 'Admis au bac', declaration: { resultat: 'admis' } }), /obligatoires/);
+        refuse(() => DB.reinscrire({ id_eleve: R.C.e.id, id_annee: R.t.id, decision: 'passage', motif: 'Admis au bac', declaration: { resultat: 'admis', examen: { pv: '??', ecole_origine: 'Lycée', moyenne_nationale: '25', rang_national: '1' } } }), /invalide/); }],
+      ['Examen réussi en fin de cycle : parcours clôturé, déclaration conservée', ({ DB }) => { const R = Tests.R;
+        DB.reinscrire({ id_eleve: R.C.e.id, id_annee: R.t.id, decision: 'passage', motif: 'Admis au bac', declaration: { resultat: 'admis', examen: { pv: 'PV 2027/154', ecole_origine: 'Lycée Horizon', moyenne_nationale: '13,5', rang_national: '37' } } });
+        egal(DB.getInscriptionById(R.C.i.id).sortie.type, 'fin_parcours'); const x = DB.getDeclarations(R.C.e.id)[0]; egal(x.examen.rang_national, 37); egal(x.decision, 'sortie'); }],
+      ['Sans moyenne annuelle : aucune situation proposée, décision motivée obligatoire', ({ DB }) => { const R = Tests.R, d = DB.dossierReinscription(R.D.e.id, R.t.id);
+        egal(d.proposition, null); refuse(() => DB.reinscrire({ id_eleve: R.D.e.id, id_annee: R.t.id, decision: 'redoublement', id_classe: d.meme[0].id }), /motif/); }],
+      ['Transfert : départ enregistré, dossier et notes conservés', ({ DB }) => { const R = Tests.R; DB.transfererEleve({ id_eleve: R.T.e.id, id_annee: R.t.id, motif: 'Déménagement', etablissement: 'Lycée de Labé' });
+        vrai(!DB.getInscriptionEleve(R.T.e.id, R.t.id)); vrai(DB.getNotes({ id_inscription: R.T.i.id }).length > 0); }],
+      ['Retour : seul un élève absent au moins une année enregistrée est concerné', ({ DB }) => { const R = Tests.R, l = DB.elevesRetour(R.t.id).map(x => x.eleve.id);
+        vrai(l.includes(R.rev.id)); vrai(!l.includes(R.D.e.id)); egal(DB.dossierReinscription(R.rev.id, R.t.id).mode, 'retour'); }],
+      ['Retour sans déclaration complète : refusé, même par une autre fonction', ({ DB }) => { const R = Tests.R, c = DB.getClasses(R.t.id).find(x => x.nom === '5ème Année');
+        refuse(() => DB.reinscrireRetour({ id_eleve: R.rev.id, id_annee: R.t.id, id_classe_equivalente: c.id, decision: 'redoublement', id_classe: c.id }), /obligatoire/);
+        refuse(() => DB.reinscrireRetour({ id_eleve: R.rev.id, id_annee: R.t.id, id_classe_equivalente: c.id, decision: 'redoublement', id_classe: c.id, declaration: { annee_reference: '2026-2027' } }), /incomplète/);
+        refuse(() => DB.reinscrire({ id_eleve: R.rev.id, id_annee: R.t.id, decision: 'redoublement', id_classe: c.id }), /retour/);
+        refuse(() => DB.createInscription({ id_eleve: R.rev.id, id_annee: R.t.id, id_classe: c.id }), /Réinscription/); }],
+      ['Retour avec déclaration complète : classe compatible et salle, déclaration tracée', ({ DB }) => { const R = Tests.R, c5 = DB.getClasses(R.t.id).find(x => x.nom === '5ème Année'), c6 = DB.getClasses(R.t.id).find(x => x.nom === '6ème Année');
+        DB.reinscrireRetour({ id_eleve: R.rev.id, id_annee: R.t.id, id_classe_equivalente: c5.id, decision: 'passage', id_classe: c6.id,
+          declaration: { annee_reference: '2026-2027', classe_precedente: '5ème Année', etablissement: 'École Les Palmiers', moyenne_annuelle: '6,5', resultat: 'passage', decision_proposee: 'passage', observations: 'Bulletin présenté' } });
+        egal(DB.getInscriptionEleve(R.rev.id, R.t.id).id_classe, c6.id); const x = DB.getDeclarations(R.rev.id)[0]; egal(x.type, 'retour'); egal(x.moyenne_annuelle, 6.5); vrai(x.par && x.annees_absence.includes('2026-2027')); }],
+      ['Élève d\'un autre établissement : résultats déclarés séparés des officiels', ({ DB }) => { const R = Tests.R;
+        const r = DB.inscrireEleveExterne({ eleve: { prenom: 'Awa', nom: 'Externe', sexe: 'F' }, id_annee: R.t.id, id_classe: DB.getClasses(R.t.id).find(c => c.nom === '10ème Année').id, antecedent: { etablissement: 'Collège Sainte-Marie', moyenne: '12,5', decision: 'passage' } });
+        egal(r.eleve.antecedents[0].source, 'declare'); egal(r.trace.moyenne_annuelle, null); }]
+    ] },
+  { titre: '6. Sécurité : hiérarchie et permissions', but: 'Seul le Super Administrateur gère les comptes et les droits ; chacun n\'administre que ses subordonnés.',
+    preparer: ({ DB }) => { connecter(DB, 'admin', 'admin123');
+      DB.createRole({ nom: 'Chef de service', permissions: ['utilisateurs.voir', 'utilisateurs.creer', 'utilisateurs.modifier', 'utilisateurs.supprimer', 'roles.voir', 'roles.creer', 'roles.modifier', 'eleves.voir'] });
+      DB.createRole({ nom: 'Assistant', permissions: ['eleves.voir'] });
+      DB.createAdmin({ prenom: 'Chef', nom: 'Service', email: 'chef@ecole.gn', utilisateur: 'chef', mot_de_passe: 'chef2026A', role: 'chef_de_service' });
+      connecter(DB, 'chef', 'chef2026A'); },
+    tests: [
+      ['Les informations privées du Super Administrateur sont invisibles', ({ DB }) => { const r = DB.getAdminById(1); vrai(r.prive && !r.email && !r.utilisateur); }],
+      ['Modifier le Super Administrateur : refusé', ({ DB }) => refuse(() => DB.updateAdmin(1, { email: 'x@x.gn' }), /Super Administrateur|responsabilité/)],
+      ['S\'attribuer le rôle Super Administrateur : refusé', ({ DB }) => refuse(() => DB.updateAdmin(DB.getAdminByUser('chef').id, { role: 'superadmin' }), /propre rôle/)],
+      ['Créer un compte (même avec « Utilisateurs — Créer ») : réservé au Super Administrateur', ({ DB }) => refuse(() => DB.createAdmin({ prenom: 'P', nom: 'Q', utilisateur: 'pirate', mot_de_passe: 'abcd1234', role: 'assistant' }), /Seul le Super Administrateur/)],
+      ['Créer ou modifier un rôle (attribuer des droits) : réservé au Super Administrateur', ({ DB }) => { refuse(() => DB.createRole({ nom: 'Pirate', permissions: ['eleves.voir'] }), /Seul le Super Administrateur/); refuse(() => DB.updateRole('assistant', { permissions: ['eleves.voir'] }), /Seul le Super Administrateur/); }],
+      ['Le Super Administrateur crée et gère un compte', ({ DB }) => { connecter(DB, 'admin', 'admin123'); const s = DB.createAdmin({ prenom: 'Sub', nom: 'Un', email: 's@ecole.gn', utilisateur: 'sub1', mot_de_passe: 'sub12026', role: 'assistant' }); DB.updateAdmin(s.id, { tel: '620000000' }); egal(DB.getAdminById(s.id).tel, '620000000'); }],
+      ['Mot de passe trop faible refusé', ({ DB }) => refuse(() => DB.createAdmin({ prenom: 'A', nom: 'B', utilisateur: 'abc', mot_de_passe: '123', role: 'assistant' }), /8 caractères/)],
+      ['Un Super Administrateur ne peut pas toucher au compte propriétaire', ({ DB }) => { const p = DB.getAdmins().find(a => a.prive && a.role === 'superadmin'); vrai(p, 'propriétaire masqué'); refuse(() => DB.updateAdmin(p.id, { nom: 'X' }), /responsabilité/); refuse(() => DB.supprimerAdmin(p.id), /responsabilité/); }],
+      ['Les refus sont enregistrés dans le journal d\'audit', ({ DB }) => { connecter(DB, 'admin', 'admin123'); vrai(DB.getJournal().some(j => j.module === 'SECURITE' && j.action === 'REFUS')); }]
+    ] },
+  { titre: '7. Bulletins : configuration et rendu', but: 'Colonnes affichées selon l\'établissement, la catégorie ou la classe ; données jamais supprimées.',
+    preparer: ({ DB }) => connecter(DB, 'admin', 'admin123'),
+    tests: [
+      ['Par défaut : photo, rang et signatures affichés', ({ DB, Bulletin }) => { const h = Bulletin.html(DB.getEffectif(8, 2)[0].inscription.id, 4, '2026-01-15'); vrai(h.includes('photo-box') && />RANG</.test(h)); }],
+      ['Masquer la photo et le rang pour la classe 8ème', ({ DB, Bulletin }) => { DB.setConfigBulletin('classe', 8, { ...DB.getConfigBulletin(8), photo: false, rang: false });
+        const h = Bulletin.html(DB.getEffectif(8, 2)[0].inscription.id, 4, '2026-01-15'); vrai(!h.includes('photo-box') && !/>RANG</.test(h)); }],
+      ['Les autres classes ne sont pas concernées', ({ DB, Bulletin }) => { const h = Bulletin.html(DB.getEffectif(9, 2)[0].inscription.id, 4, '2026-01-15'); vrai(/>RANG</.test(h)); }],
+      ['Les données masquées restent dans la base', ({ DB }) => vrai(DB.load().notes.length > 0 && DB.calculerPeriode(8, 2, 4).eleves.every(e => e.rang !== null))],
+      ['Absences saisies puis affichées quand l\'option est activée', ({ DB, Bulletin }) => { const i = DB.getEffectif(8, 2)[0].inscription; DB.setAbsences(8, 4, [{ id_inscription: i.id, justifiees: 4, non_justifiees: 2 }]);
+        DB.setConfigBulletin('classe', 8, { ...DB.getConfigBulletin(8), absences: true }); vrai(/4 h justifiée/.test(Bulletin.html(i.id, 4, '2026-01-15'))); }],
+      ['Retour au réglage de l\'établissement', ({ DB }) => { DB.setConfigBulletin('classe', 8, null); vrai(DB.getConfigBulletin(8).rang && DB.getConfigBulletin(8).photo); }]
+    ] },
+  { titre: '8. Fiches de notes : signatures', but: 'Directeur des études à gauche, professeur à droite ; un seul signataire : l\'autre zone disparaît complètement.',
+    preparer: ({ DB, Fiches }) => { connecter(DB, 'admin', 'admin123'); Fiches.set('classe', '8'); Fiches.set('enseignant', 'Mme Diallo'); },
+    tests: [
+      ['« Les deux » : Directeur des études à gauche, professeur à droite', ({ Fiches, W }) => { Fiches.set('approbateur', 'les_deux'); const d = new W.DOMParser().parseFromString(Fiches.construire().html, 'text/html');
+        const c = [...d.querySelector('table.signatures tr').children].map(x => x.className); egal(c, ['sg-de', 'vide', 'sg-pr']); }],
+      ['« Directeur des études uniquement » : aucune zone pour le professeur', ({ Fiches, W }) => { Fiches.set('approbateur', 'etudes'); const h = Fiches.construire().html;
+        const d = new W.DOMParser().parseFromString(h, 'text/html'); vrai(d.querySelector('.sg-de') && !d.querySelector('.sg-pr') && !/Le Professeur/.test(h)); }],
+      ['« Professeur uniquement » : aucune zone pour le directeur', ({ Fiches, W }) => { Fiches.set('approbateur', 'professeur'); const h = Fiches.construire().html;
+        const d = new W.DOMParser().parseFromString(h, 'text/html'); vrai(d.querySelector('.sg-pr') && !d.querySelector('.sg-de') && !/Lu et approuvé/.test(h)); }],
+      ['Le nom de l\'enseignant est imprimé', ({ Fiches }) => vrai(/Mme Diallo/.test(Fiches.construire().html))],
+      ['Les cases de notes sont vides (fiche à remplir à la main)', ({ Fiches, W }) => { const d = new W.DOMParser().parseFromString(Fiches.construire().html, 'text/html'); vrai([...d.querySelectorAll('td.saisie')].every(td => td.textContent.trim() === '')); }],
+      ['Primaire : une fiche par classe avec toutes les matières', ({ Fiches }) => { Fiches.set('classe', '4'); const x = Fiches.construire(); vrai(x.primaire && x.nb === 1 && x.mats.length >= 5); }]
+    ] },
+  { titre: '9. Classes, succession et salles', but: 'Ordre de progression, règles de succession, salles (capacité, effectifs, historique), filtres par salle.',
+    preparer: ({ DB }) => connecter(DB, 'admin', 'admin123'),
+    tests: [
+      ['Classe : code unique et ordre de progression obligatoires et contrôlés', ({ DB }) => { const c = DB.createClasse({ nom: '5ème Bis', code: '5BIS', ordre: 5, id_annee: 2, id_categorie: DB.getClasses(2).find(x => x.nom === '5ème Année').id_categorie });
+        egal(c.ordre, 5); refuse(() => DB.createClasse({ nom: 'Doublon', code: '5BIS', ordre: 5, id_annee: 2, id_categorie: c.id_categorie }), /code/i); refuse(() => DB.createClasse({ nom: 'Hors ordre', ordre: 0, id_annee: 2, id_categorie: c.id_categorie }), /ordre/i); }],
+      ['Plusieurs classes au niveau suivant : toutes proposées ; même ordre ne vaut pas supérieur', ({ DB }) => { const c4 = DB.getClasses(2).find(x => x.nom === '4ème Année'), c5 = DB.getClasses(2).find(x => x.nom === '5ème Année');
+        egal(DB.classesSuivantes(c4.id).classes.map(x => x.nom).sort(), ['5ème Année', '5ème Bis']); vrai(!DB.classesSuivantes(c5.id).classes.some(x => x.nom === '5ème Bis')); }],
+      ['Succession par liste : une classe inférieure est refusée', ({ DB }) => { const c5 = DB.getClasses(2).find(x => x.nom === '5ème Année'), c4 = DB.getClasses(2).find(x => x.nom === '4ème Année');
+        refuse(() => DB.updateClasse(c5.id, { succession: { mode: 'liste', codes: [c4.code] } }), /ordre/i); }],
+      ['Fin de cycle et absence de succession : message explicite', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '12ème Année'); const r = DB.classesSuivantes(c.id); egal(r.classes.length, 0); vrai(r.message.length > 10); }],
+      ['Salles : création, effectifs par salle, capacité vérifiée', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '5ème Bis'), a = DB.createSalle({ id_classe: c.id, nom: '5ème Bis A', capacite: 1 }), b = DB.createSalle({ id_classe: c.id, nom: '5ème Bis B' });
+        const e1 = DB.createEleve({ prenom: 'Sal1', nom: 'Test', sexe: 'M' }), e2 = DB.createEleve({ prenom: 'Sal2', nom: 'Test', sexe: 'F' });
+        DB.createInscription({ id_eleve: e1.id, id_annee: 2, id_classe: c.id, id_salle: a.id }); refuse(() => DB.createInscription({ id_eleve: e2.id, id_annee: 2, id_classe: c.id, id_salle: a.id }), /capacit|complète/i);
+        refuse(() => DB.createInscription({ id_eleve: e2.id, id_annee: 2, id_classe: c.id }), /salle/i);
+        DB.createInscription({ id_eleve: e2.id, id_annee: 2, id_classe: c.id, id_salle: b.id }); egal(DB.getNbInscrits(c.id), 2); egal(DB.getNbInscrits(c.id, 2, a.id), 1); egal(DB.getEffectif(c.id, 2, b.id).length, 1); }],
+      ['Une salle occupée ne peut pas être désactivée ; changement de salle historisé', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '5ème Bis'), [a, b] = DB.getSalles({ id_classe: c.id });
+        refuse(() => DB.updateSalle(b.id, { statut: 'inactive' }), /élève/i); const i = DB.getEffectif(c.id, 2, b.id)[0].inscription;
+        DB.updateSalle(a.id, { capacite: 5 }); DB.changerSalle(i.id, a.id, 'Rééquilibrage'); const j = DB.getInscriptionById(i.id); egal(j.id_salle, a.id); vrai(j.historique_salles.some(h => h.id_salle_avant === b.id && h.id_salle_apres === a.id && h.motif === 'Rééquilibrage')); }],
+      ['Matières et coefficients au niveau de la classe : aucune duplication par salle', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '5ème Année'), n = DB.load().classe_matieres.length; DB.createSalle({ id_classe: c.id, nom: '5ème C' }); egal(DB.load().classe_matieres.length, n); }],
+      ['Statistiques filtrées par salle', ({ DB }) => { const c = DB.getClasses(2).find(x => x.nom === '5ème Bis'), [a] = DB.getSalles({ id_classe: c.id }), p = DB.getPeriodes(c.id_categorie)[0].id;
+        egal(DB.statistiquesClasse(c.id, 2, p, a.id).global.effectif.T, 2); egal(DB.statistiquesClasse(c.id, 2, p).global.effectif.T, 2); }],
+      ['Reconduction : les salles sont reprises dans la nouvelle année', ({ DB }) => { const a = DB.createAnnee({ annee: '2026-2027' }, { reconduction: { id_annee_source: 2, elements: { ...TOUT, salles: true } } });
+        vrai(DB.getSalles({ id_annee: a.id }).some(x => x.nom === '5ème Bis A')); egal(DB.getInscriptions({ id_annee: a.id }).length, 0); }]
+    ] },
+  { titre: '10. Anti-doublon, traçabilité et analyse des retours', but: 'Une inscription par élève et par année (validation + contrainte à l\'enregistrement) ; corrections motivées et conservées ; rapport des retours fondé sur les inscriptions réelles.',
+    preparer: ({ DB }) => { connecter(DB, 'admin', 'admin123');
+      const s = DB.createAnnee({ annee: '2026-2027' }, { reconduction: { id_annee_source: 2, elements: TOUT } });
+      const t = DB.createAnnee({ annee: '2027-2028' }, { reconduction: { id_annee_source: s.id, elements: TOUT } });
+      const e = DB.createEleve({ prenom: 'Unique', nom: 'Test', sexe: 'M' }), r = DB.createEleve({ prenom: 'Retour', nom: 'Test', sexe: 'F' });
+      DB.createInscription({ id_eleve: r.id, id_annee: 2, id_classe: DB.getClasses(2).find(c => c.nom === '4ème Année').id });
+      Tests.D = { s, t, e, r }; },
+    tests: [
+      ['Double soumission : une seule inscription', ({ DB }) => { const D = Tests.D, c = DB.getClasses(D.t.id).find(x => x.nom === '7ème Année');
+        DB.createInscription({ id_eleve: D.e.id, id_annee: D.t.id, id_classe: c.id }); refuse(() => DB.createInscription({ id_eleve: D.e.id, id_annee: D.t.id, id_classe: c.id }), /déjà inscrit/);
+        egal(DB.getInscriptions({ id_eleve: D.e.id }).length, 1); }],
+      ['Contrainte d\'unicité à l\'enregistrement : un doublon forcé est annulé', ({ DB }) => { const D = Tests.D, db = DB.load(), n = db.inscriptions.length;
+        db.inscriptions.push({ ...db.inscriptions.find(i => i.id_eleve === D.e.id), id: 999999 }); refuse(() => DB.updateEleve(D.e.id, { telephone_parent: '620000001' }), /unicité/);
+        egal(DB.load().inscriptions.length, n); egal(DB.getDoublonsInscriptions().length, 0); }],
+      ['Correction d\'inscription : motif obligatoire, avant / après conservés', ({ DB }) => { const D = Tests.D, i = DB.getInscriptionEleve(D.e.id, D.t.id), c8 = DB.getClasses(D.t.id).find(x => x.nom === '8ème Année');
+        refuse(() => DB.updateInscription(i.id, { id_classe: c8.id }), /motif/); DB.updateInscription(i.id, { id_classe: c8.id, motif: 'Erreur de classe' });
+        const h = DB.getInscriptionById(i.id).historique_modifications[0]; egal(h.apres.id_classe, c8.id); egal(h.motif, 'Erreur de classe'); vrai(h.par); }],
+      ['Annulation : motif obligatoire, inscription archivée (jamais effacée)', ({ DB }) => { const D = Tests.D, i = DB.getInscriptionEleve(D.e.id, D.t.id);
+        refuse(() => DB.annulerInscription(i.id, ''), /motif/); DB.annulerInscription(i.id, 'Inscrit par erreur');
+        vrai(!DB.getInscriptionEleve(D.e.id, D.t.id)); egal(DB.getInscriptionsAnnulees(D.e.id)[0].motif_annulation, 'Inscrit par erreur'); }],
+      ['Retour enregistré puis déclaration corrigée : nouvelle version, ancienne conservée', ({ DB }) => { const D = Tests.D, c5 = DB.getClasses(D.t.id).find(x => x.nom === '5ème Année');
+        DB.reinscrireRetour({ id_eleve: D.r.id, id_annee: D.t.id, id_classe_equivalente: c5.id, decision: 'redoublement', id_classe: c5.id,
+          declaration: { annee_reference: '2026-2027', classe_precedente: '5ème Année', resultat: 'redoublement', decision_proposee: 'redoublement' } });
+        const d0 = DB.getDeclarations(D.r.id)[0]; refuse(() => DB.corrigerDeclaration(d0.id, { decision_proposee: 'passage' }, 'Erreur'), /décision/);
+        const n = DB.corrigerDeclaration(d0.id, { etablissement: 'École Y' }, 'Certificat vérifié'); egal(n.remplace, d0.id); egal(DB.getDeclarations(D.r.id).find(x => x.id === d0.id).statut, 'remplacee'); }],
+      ['Analyse des retours : reprises, retours enregistrés, déclarations, durée', ({ DB }) => { const D = Tests.D, a = DB.analyseRetours({ id_annee_cible: D.t.id });
+        egal(a.indicateurs.enregistres, 1); egal(a.indicateurs.completes, 1); egal(a.indicateurs.redoublements, 1); egal(a.durees[0].libelle, '1 an'); }],
+      ['Anciens élèves non réinscrits : potentiels, jamais comptés comme retours', ({ DB }) => { const D = Tests.D, a = DB.analyseRetours({ id_annee_cible: D.t.id });
+        vrai(a.potentiels.length > 0); vrai(a.potentiels.every(x => !a.reprises.some(r => r.eleve.id === x.eleve.id))); egal(DB.analyseRetours({ id_annee_cible: D.t.id, statut: 'potentiel' }).reprises.length, 0); }],
+      ['Permissions : annuler une inscription exige « Inscriptions — Annuler »', ({ DB }) => { vrai(DB.PERM_LIBELLES['inscriptions.supprimer']); vrai(!DB.getRoles().find(r => r.code === 'secretaire').permissions.includes('inscriptions.supprimer')); }]
+    ] },
+  { titre: '11. Licence, compte propriétaire et historique des notes', but: 'Une clé par nouvelle année, utilisable une seule fois ; compte propriétaire intégré ; chaque modification de note est conservée.',
+    preparer: ({ DB }) => connecter(DB, 'admin', 'admin123'),
+    tests: [
+      ['Compte propriétaire intégré présent (Super Administrateur, racine, mot de passe non stocké en clair)', ({ DB }) => { const p = DB.load().admins.find(a => a.proprietaire); vrai(p && p.utilisateur === 'makossagestshool' && p.role === 'superadmin' && p.mdp_hash && !('mot_de_passe' in p)); vrai(!DB.loginAttempt('makossagestshool', 'mauvais').ok); connecter(DB, 'admin', 'admin123'); }],
+      ['Nouvelle année sans clé de licence : refusée', ({ DB }) => refuse(() => DB.createAnnee({ annee: '2026-2027' }, { cle_licence: '' }), /obligatoire/)],
+      ['Clé inventée : refusée', ({ DB }) => refuse(() => DB.createAnnee({ annee: '2026-2027' }, { cle_licence: 'MKS-AAAAA-BBBBB-CCCCC-DDDDD' }), /invalide/)],
+      ['Clé valide : année créée et clé consommée', ({ DB }) => { const a = DB.createAnnee({ annee: '2026-2027' }, { cle_licence: 'TEST-0004' }); egal(a.annee, '2026-2027'); vrai(DB.verifierCleLicence('TEST-0004').utilisee); }],
+      ['Une clé ne sert qu\'une seule fois', ({ DB }) => refuse(() => DB.createAnnee({ annee: '2027-2028' }, { cle_licence: 'TEST-0004' }), /déjà été utilisée/)],
+      ['État des 10 licences : aucune clé restituée en clair', ({ DB }) => { const l = DB.getLicences(); egal(l.length, 10); vrai(!JSON.stringify(l).includes('MKS-')); }],
+      ['Licences réservées au Super Administrateur', ({ DB }) => { connecter(DB, 'directeur', 'dir123'); refuse(() => DB.getLicences(), /Super Administrateur/); connecter(DB, 'admin', 'admin123'); }],
+      ['Historique des notes : ancienne et nouvelle valeur, auteur, motif', ({ DB }) => { const ev = DB.getEvaluations({ id_annee: 2, statut: 'ouverte' })[0], n = DB.getNotes({ id_evaluation: ev.id })[0], nv = n.valeur === 2 ? 3 : 2;
+        DB.saveNotes(ev.id, [{ id_classe_matiere: n.id_classe_matiere, id_inscription: n.id_inscription, valeur: nv }], 'Erreur de report');
+        const h = DB.getHistoriqueNotes({ id_inscription: n.id_inscription })[0]; egal(h.action, 'modification'); egal(h.avant, n.valeur); egal(h.apres, nv); egal(h.motif, 'Erreur de report'); vrai(h.par); }]
+    ] }
+  ];
+
+  /* ════════════════════════════════════════════════════════════════
+     VÉRIFICATIONS MANUELLES (dans l'application)
+  ════════════════════════════════════════════════════════════════ */
+  const MANUEL = [
+    ['Connexion et sécurité', [
+      ['Se connecter avec admin / admin123', 'Le tableau de bord s\'affiche.'],
+      ['Menu utilisateur (en haut à droite) → Mon compte : changer son mot de passe', 'L\'ancien mot de passe est demandé ; le nouveau fonctionne à la connexion suivante.'],
+      ['Administration → Utilisateurs → Nouvel utilisateur', 'Seuls les rôles que vous pouvez attribuer sont proposés.'],
+      ['Se connecter avec ce nouveau compte → Administration → Utilisateurs', 'Votre compte apparaît « hors de votre périmètre », sans e-mail ni identifiant.']]],
+    ['Année scolaire', [
+      ['Paramétrage → Années scolaires → Nouvelle année → Enregistrer', 'La fenêtre « reconduire la configuration ? » s\'ouvre.'],
+      ['Choisir l\'année source puis « Créer et reconduire »', 'Le bilan affiche les classes, matières et affectations reprises.'],
+      ['Changer d\'année avec le sélecteur en haut de l\'écran', 'Toutes les pages (classes, notes, bulletins) affichent l\'année choisie.']]],
+    ['Classes et élèves', [
+      ['Paramétrage → Classes et niveaux → Nouvelle classe', 'Nom, code, catégorie, ordre de progression, classe d\'examen, statut et règle de succession sont demandés ; l\'effectif est calculé.'],
+      ['Paramétrage → Salles → Création rapide (ex. « 7ème A, 7ème B »)', 'Les salles apparaissent avec leur effectif ; l\'inscription d\'un élève de cette classe demande la salle.'],
+      ['Scolarité → Élèves → Nouvel élève, puis l\'inscrire dans une classe', 'L\'effectif de la classe augmente de 1.']]],
+    ['Notes et documents', [
+      ['Pédagogie → Notes : saisir quelques notes', 'Chaque note est enregistrée automatiquement.'],
+      ['Pédagogie → Fiches de notes → Signatures : « Les deux »', 'Directeur des études à gauche, professeur à droite.'],
+      ['Signatures : « Directeur des études uniquement », puis « Professeur uniquement »', 'La zone de l\'autre signataire disparaît complètement.'],
+      ['Imprimer une fiche de notes', 'L\'aperçu d\'impression respecte la mise en page.']]],
+    ['Bulletins', [
+      ['Paramétrage → Configuration des bulletins : niveau « Classe », décocher Photo et Rang', 'L\'aperçu à droite se met à jour immédiatement.'],
+      ['Enregistrer, puis Résultats → Bulletins → Voir un bulletin de cette classe', 'La photo et le rang n\'apparaissent plus.'],
+      ['Télécharger le PDF du bulletin', 'Le PDF respecte les mêmes options.']]],
+    ['Réinscription', [
+      ['Sélectionner la nouvelle année, puis Scolarité → Réinscription → « A · Réinscrire »', 'La liste des élèves de l\'année précédente s\'affiche (filtres classe, état, matricule).'],
+      ['Ouvrir un élève : « Passer en classe supérieure » ou « Redoubler », choisir la classe puis la salle', 'La situation proposée est signalée ; un motif est exigé si la décision diffère ; le récapitulatif se met à jour.'],
+      ['« Enregistrer la réinscription »', 'L\'élève est inscrit dans la nouvelle année et la salle choisie, avec le même matricule.'],
+      ['« B · Réinscrire (retour) » : choisir l\'année de retour et un ancien élève', 'Le bouton reste grisé tant que la déclaration des résultats est incomplète.'],
+      ['Scolarité → Inscriptions → Nouvelle : inscrire un élève, puis double-cliquer sur « Inscrire »', 'Une seule inscription ; l\'élève disparaît des candidats ; la classe et la salle restent choisies.'],
+      ['Crayon d\'une inscription : changer la classe sans motif, puis avec motif', 'Refusé sans motif ; accepté avec motif, visible dans « Historique des modifications ».'],
+      ['Résultats → Rapports → « Retours et interruptions »', 'Indicateurs, graphiques et détail des élèves ; export PDF / Excel / CSV.']]],
+    ['Licence et administration', [
+      ['Se connecter avec le compte propriétaire (makossagestshool et son mot de passe)', 'Le compte propriétaire (Super Administrateur) s\'ouvre ; badge « Propriétaire » dans Administration → Utilisateurs.'],
+      ['Administration → Licence : vérifier une clé', 'La clé est reconnue sans être consommée.'],
+      ['Paramétrage → Années scolaires → Nouvelle année, avec une clé', 'L\'année est créée ; la clé apparaît « utilisée » dans Administration → Licence et ne peut plus resservir.'],
+      ['Se connecter avec un compte non Super Administrateur → Administration → Utilisateurs', 'Aucun bouton pour ajouter, modifier ou supprimer ; onglet Licence absent.'],
+      ['Pédagogie → Historique des notes après avoir modifié une note', 'L\'ancienne et la nouvelle valeur, l\'auteur et la date apparaissent.']]],
+    ['Sauvegarde', [
+      ['Cliquer sur le badge « localStorage » (en haut) et lier database.txt', 'Le badge devient « database.txt ✓ ».'],
+      ['Administration → Sauvegardes → Créer une sauvegarde', 'La sauvegarde apparaît dans la liste.']]]
+  ];
+  function afficherManuel() {
+    document.getElementById('manuel').innerHTML = MANUEL.map(([titre, l]) => '<div class="manuel"><h3>' + esc(titre) + '</h3>' +
+      l.map(([a, r]) => '<label><input type="checkbox"><span>' + esc(a) + '<em>Résultat attendu : ' + esc(r) + '</em></span></label>').join('') + '</div>').join('');
+    prevus = SUITES.reduce((a, s) => a + s.tests.length, 0);
+    const host = $('suites'); SUITES.forEach((s, k) => host.appendChild(carteSuite(s, k)));
+    $('b-total').textContent = prevus + ' tests prêts';
+  }
+  document.addEventListener('DOMContentLoaded', afficherManuel);
+  return { lancer, R: null };
+})();
+</script>
+</body>
+</html>

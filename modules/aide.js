@@ -109,12 +109,10 @@ const Aide = (() => {
     let l = d.action ? Administration.rolesAutorises(d.action) : d.roles ? d.roles : (d.qui ? d.qui() : []);
     return l.map(Administration.libelleRole);
   }
-  const ROUTES_HORS_MENU = new Set(['administration:etablissements']);
   function routeOk(f) {
     const [m, t] = f.route || [];
     if (!m) return false;
     if (m === 'dashboard') return true;
-    if (ROUTES_HORS_MENU.has(m + ':' + t)) return true;
     return !!document.querySelector(`.nav-sub-item[data-module="${m}"][data-tab="${t}"]`);
   }
   /** Contrôle de cohérence catalogue ↔ menu (utile en maintenance) : retourne les fiches dont la route est introuvable */
@@ -189,7 +187,8 @@ const Aide = (() => {
       <section class="aide-bloc"><div class="aide-bloc-t">Parcourir par module</div>
         ${Object.entries(groupes).map(([g, l]) => `<div class="aide-groupe">${esc(g)}</div>
           <div class="aide-cartes">${l.map(c => `<button class="aide-carte" onclick="Aide.categorie('${c.id}')"><span class="aide-carte-i"><i class="fas ${c.icone}"></i></span>
-            <span class="aide-carte-t">${esc(c.titre)}</span><span class="aide-carte-n">${c.n} fiche${c.n > 1 ? 's' : ''}</span></button>`).join('')}</div>`).join('')}</section>`;
+            <span class="aide-carte-t">${esc(c.titre)}</span><span class="aide-carte-n">${c.n} fiche${c.n > 1 ? 's' : ''}</span></button>`).join('')}</div>`).join('')}</section>
+      ${Editeur.carteHtml()}`;
   }
 
   function carteResultat(f, q) {

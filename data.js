@@ -1,5 +1,5 @@
 /* ═══════════════════════════════════════════════════════════
-   IBK SCHOOL — MOTEUR DE DONNÉES  (schéma v2.0)
+   GEST SCHOOL — MOTEUR DE DONNÉES
    Stockage : database.txt (FileSystem API) + localStorage (fallback)
 
    MODÈLE PÉDAGOGIQUE
@@ -12,17 +12,20 @@
 
    TOUS les calculs (moyennes, rangs, statistiques) sont faits ici, une seule
    fois, à partir des notes enregistrées. Les modules d'affichage ne calculent rien.
+
+   DONNÉES ANNUELLES (schéma 2.4)
+   ─ classes, matières, catégories, périodes et types d'évaluation portent un id_annee : chaque année a SA configuration
+   ─ une nouvelle année peut reconduire la configuration d'une autre (copies indépendantes, jamais de partage entre années)
+   ─ les élèves, inscriptions, notes, évaluations, bulletins et résultats ne sont jamais reconduits
 ═══════════════════════════════════════════════════════════ */
 
 const DB = (() => {
-  const REGISTRE_KEY   = 'ibkschool_registry';       // liste des établissements (id, nom, clé de stockage)
-  const ECOLE_KEY      = 'ibkschool_ecole';          // établissement actif de l'onglet (sessionStorage) / dernier utilisé (localStorage)
-  let LS_KEY           = 'ibkschool_db';             // base de l'établissement actif — chaque établissement a SA clé : aucune donnée partagée
-  let LS_BACKUP_KEY    = 'ibkschool_db_backup_v1';
-  let FILE_NAME        = 'database.txt';
-  let ECOLE_ID         = 1;
-  let HANDLE_KEY       = 'main';
-  const SCHEMA_VERSION = '2.3';
+  const LS_KEY         = 'ibkschool_db';
+  const LS_BACKUP_KEY  = 'ibkschool_db_backup_v1';
+  const FILE_NAME      = 'database.txt';
+  const ECOLE_ID       = 1;
+  const HANDLE_KEY     = 'main';
+  const SCHEMA_VERSION = '2.5';
   let _fileHandle   = null;
   let _pendingWrite = false;
   let _writeTimer   = null;
@@ -59,7 +62,7 @@ const DB = (() => {
     ].filter(p => p.categories.length);
   };
 
-  /** Modèle des documents (bulletins, rapports, fiches) — personnalisable par établissement dans Paramétrage → Modèles de documents.
+  /** Modèle des documents (bulletins, rapports, fiches) — personnalisable dans Paramétrage → Modèles de documents.
    *  Valeurs par défaut NEUTRES : aucune mention d'un pays ou d'une école. */
   const defaultModele = () => ({
     republique: '', devise_pays: '', pays_court: '',
@@ -74,12 +77,6 @@ const DB = (() => {
     approbateur: 'les_deux',                                             // qui approuve les documents : 'etudes' | 'general' | 'les_deux'
     drapeau_image: ''                                                    // image (drapeau + nom du pays) : remplace les 3 bandes et le nom court
   });
-  /** Profil de l'établissement historique de l'application (République de Guinée) — appliqué UNIQUEMENT à sa base d'origine */
-  const profilHistorique = () => ({
-    ...defaultModele(), republique: 'RÉPUBLIQUE DE GUINÉE', devise_pays: 'Travail - Justice - Solidarité', pays_court: 'Guinée',
-    drapeau: ['#ce1126', '#fcd116', '#009460'], afficher_drapeau: true,
-    mention_nb: 'Toute modification, rature ou falsification sur le bulletin la rend invalide et entraîne des sanctions disciplinaires.'
-  });
 
   /** Décisions annuelles de référence (à confirmer par la direction) — modifiables dans Paramétrage → Catégories */
   const DECISIONS = {
@@ -88,7 +85,10 @@ const DB = (() => {
     redoublement:     'Redoublement',
     transfert:        'Transfert',
     changement_classe:'Changement de classe',
-    sortie:           'Fin de cycle'
+    sortie:           'Fin de cycle',
+    admis:            "Admis (classe d'examen)",
+    retour:           "Réintégration d'un ancien élève",
+    admission_externe:"Admission (venant d'un autre établissement)"
   };
   const defaultDecisions = bareme => bareme <= 10
     ? [{ min: 0, decision: 'redoublement' }, { min: 4, decision: 'redoublement' }, { min: 5, decision: 'passage_revision' }, { min: 6, decision: 'passage' }]
@@ -106,138 +106,126 @@ const DB = (() => {
   /* ══════════════════════════════════════════════════
      DONNÉES INITIALES (SEED) — générées, déterministes
   ══════════════════════════════════════════════════ */
-  function _buildSeed() {
+  /* ══════════════════════════════════════════════════
+     BASE INITIALE COMMERCIALE — VIERGE
+     Aucun établissement, aucune année, aucune classe, aucun élève, aucun compte ordinaire : seul le compte propriétaire (Super Administrateur)
+     est créé par ensureRoles(). L'établissement se configure au premier démarrage (assistant de configuration).
+     Les données de démonstration utilisées par les tests sont dans tests/donnees-demo.js (jamais chargé par l'application).
+  ══════════════════════════════════════════════════ */
+  const ECOLE_VIERGE = () => ({
+    id: 1, nom: '', code_ecole: '', sigle: '', devise: '', logo: null, email: '', telephone: '', adresse: '', quartier: '', ville: '', pays: '', region: '', prefecture: '',
+    type_etablissement: '', ministere: '', ire: '', dce: '', dsse: '', quartier_entete: '', directeur_etudes: '', directeur_general: '',
+    passage_valideurs: ['superadmin', 'directeur'], modele: defaultModele(), configure: false
+  });
+  function _seedCommercial() {
     const now = new Date().toISOString();
-    const rng = (seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
-      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; })(20252026);
-
-    const categories = [
-      { id: 1, nom: 'Primaire', bareme: 10, seuil: 5,  appreciations: defaultScale(10), decisions: defaultDecisions(10), bareme_valide: true },
-      { id: 2, nom: 'Collège',  bareme: 20, seuil: 10, appreciations: defaultScale(20), decisions: defaultDecisions(20), bareme_valide: false },
-      { id: 3, nom: 'Lycée',    bareme: 20, seuil: 10, appreciations: defaultScale(20), decisions: defaultDecisions(20), bareme_valide: false }
-    ];
-    const types = [...defaultTypes(1, 1), ...defaultTypes(2, 3), ...defaultTypes(3, 5)];
-
-    const classes = [
-      { id: 1,  id_annee: 2, id_categorie: 1, nom: '1ère Année',  capacite: 40 },
-      { id: 2,  id_annee: 2, id_categorie: 1, nom: '2ème Année',  capacite: 40 },
-      { id: 3,  id_annee: 2, id_categorie: 1, nom: '3ème Année',  capacite: 40 },
-      { id: 4,  id_annee: 2, id_categorie: 1, nom: '4ème Année',  capacite: 40 },
-      { id: 5,  id_annee: 2, id_categorie: 1, nom: '5ème Année',  capacite: 40 },
-      { id: 6,  id_annee: 2, id_categorie: 1, nom: '6ème Année',  capacite: 50 },
-      { id: 7,  id_annee: 2, id_categorie: 2, nom: '7ème Année',  capacite: 45 },
-      { id: 8,  id_annee: 2, id_categorie: 2, nom: '8ème Année',  capacite: 45 },
-      { id: 9,  id_annee: 2, id_categorie: 2, nom: '9ème Année',  capacite: 45 },
-      { id: 10, id_annee: 2, id_categorie: 2, nom: '10ème Année', capacite: 45 },
-      { id: 11, id_annee: 2, id_categorie: 3, nom: '11ème Année', capacite: 50 },
-      { id: 12, id_annee: 2, id_categorie: 3, nom: '12ème Année', capacite: 50 }
-    ];
-
-    const matNames = ['Dictée et Questions', 'Lecture', 'Expression Écrite', 'Calcul Écrit', 'Science', 'Chant', 'Dessin', 'ECM',
-      'Histoire', 'Géographie', 'Mathématiques', 'Français', 'Anglais', 'Physique', 'Chimie', 'Biologie', 'Éducation Physique', 'Informatique'];
-    const matieres = matNames.map((nom, i) => ({ id: i + 1, nom, bareme: i < 10 ? 10 : 20 }));
-    const M = nom => matieres.find(m => m.nom === nom).id;
-
-    // Primaire : 10 matières coef 1 (total coef = 10, comme la fiche de notes IBK)
-    const primaire = ['Dictée et Questions', 'Lecture', 'Expression Écrite', 'Calcul Écrit', 'Science', 'Chant', 'Dessin', 'ECM', 'Histoire', 'Géographie']
-      .map(n => [n, 1]);
-    const college = [['Mathématiques', 3], ['Français', 3], ['Anglais', 2], ['Physique', 2], ['Chimie', 1], ['Biologie', 2],
-      ['Histoire', 2], ['Géographie', 2], ['ECM', 1], ['Éducation Physique', 1]];
-    const lycee = [['Mathématiques', 4], ['Français', 3], ['Physique', 3], ['Chimie', 2], ['Biologie', 2], ['Anglais', 2],
-      ['Histoire', 2], ['Géographie', 2], ['ECM', 1], ['Informatique', 1]];
-    const classe_matieres = [];
-    classes.forEach(cl => {
-      const list = cl.id_categorie === 1 ? primaire : cl.id_categorie === 2 ? college : lycee;
-      const bareme = categories.find(c => c.id === cl.id_categorie).bareme;
-      list.forEach(([nom, coefficient]) => classe_matieres.push({ id: classe_matieres.length + 1, id_classe: cl.id, id_matiere: M(nom), coefficient, bareme,
-        types_prevus: { cours: true, compo: true }, historique: [{ coefficient, date: now, motif: 'Initial' }] }));
-    });
-
-    const mk = (id, prenom, nom, sexe, ddn, lieu, parent, adresse) => ({
-      id, matricule: `IBK-2025-${String(id).padStart(3, '0')}`, prenom, nom, sexe, date_naissance: ddn, lieu_naissance: lieu,
-      photo: null, nom_parent: parent, telephone_parent: `+224 621 100 ${String(id).padStart(3, '0')}`, adresse, actif: 1, date_creation: '2025-10-01T00:00:00Z'
-    });
-    const eleves = [
-      mk(1, 'Aïcha', 'Diane', 'F', '2010-03-15', 'Conakry', 'Mamadou Diane', 'Dixinn'),
-      mk(2, 'Mamadou', 'Barry', 'M', '2010-07-22', 'Kindia', 'Ibrahima Barry', 'Ratoma'),
-      mk(3, 'Fatoumata', 'Diallo', 'F', '2009-11-08', 'Labé', 'Oumar Diallo', 'Matam'),
-      mk(4, 'Oumar', 'Sylla', 'M', '2009-05-30', 'Conakry', 'Abdoulaye Sylla', 'Kaloum'),
-      mk(5, 'Mariama', 'Condé', 'F', '2011-01-14', 'Kankan', 'Sekou Condé', 'Ratoma'),
-      mk(6, 'Ibrahima', 'Kouyaté', 'M', '2008-09-19', 'Conakry', 'Lamine Kouyaté', 'Dixinn'),
-      mk(7, 'Kadiatou', 'Touré', 'F', '2008-12-03', 'Forécariah', 'Alpha Touré', 'Matam'),
-      mk(8, 'Souleymane', 'Camara', 'M', '2007-06-25', 'Boké', 'Ibrahima Camara', 'Kaloum')
-    ];
-    const inscriptions = [
-      { id_eleve: 1, id_classe: 8 }, { id_eleve: 2, id_classe: 8 }, { id_eleve: 3, id_classe: 8 }, { id_eleve: 4, id_classe: 9 },
-      { id_eleve: 5, id_classe: 7 }, { id_eleve: 6, id_classe: 10 }, { id_eleve: 7, id_classe: 10 }, { id_eleve: 8, id_classe: 11 }
-    ];
-    // Élèves du primaire (démonstration)
-    const prim = [
-      ['Aminata', 'Soumah', 'F'], ['Ousmane', 'Camara', 'M'], ['Fanta', 'Kaba', 'F'], ['Mamadou', 'Bah', 'M'],
-      ['Mariame', 'Bangoura', 'F'], ['Sekou', 'Traoré', 'M'], ['Hawa', 'Cissé', 'F'], ['Ibrahima', 'Fofana', 'M']
-    ];
-    [4, 6].forEach(cid => prim.forEach(([p, n, s], k) => {
-      const id = eleves.length + 1;
-      eleves.push(mk(id, p, n, s, `${cid === 4 ? 2015 : 2013}-0${1 + k}-1${k}`, 'Conakry', `Parent ${n}`, 'Dixinn-Centre I'));
-      inscriptions.push({ id_eleve: id, id_classe: cid });
-    }));
-    inscriptions.forEach((i, k) => Object.assign(i, { id: k + 1, id_annee: 2, date_inscription: '2025-10-01T00:00:00Z', statut: 'inscrit' }));
-
-    // Évaluations + notes (T1 verrouillé, T2 ouvert) — niveau de chaque élève fixé pour rester cohérent
-    const evaluations = [], notes = [];
-    const niveau = {}; eleves.forEach(e => niveau[e.id] = 0.38 + rng() * 0.5);
-    const classesAvecEleves = [...new Set(inscriptions.map(i => i.id_classe))];
-    [1, 2].forEach(p => classesAvecEleves.forEach(cid => {
-      const cl = classes.find(c => c.id === cid); const cat = categories.find(c => c.id === cl.id_categorie);
-      const pid = estPrimaire(cat) ? p : p + 3;      // collège / lycée : semestres (ids 4-5)
-      types.filter(t => t.id_categorie === cat.id).forEach(t => {
-        const ev = { id: evaluations.length + 1, id_classe: cid, id_annee: 2, id_periode: pid, id_type_evaluation: t.id,
-          statut: p === 1 ? 'verrouillee' : 'ouverte', date_creation: now };
-        evaluations.push(ev);
-        const step = cat.bareme === 10 ? 0.25 : 0.5;
-        inscriptions.filter(i => i.id_classe === cid).forEach(i => classe_matieres.filter(cm => cm.id_classe === cid).forEach(cm => {
-          let v = (niveau[i.id_eleve] + (rng() - 0.5) * 0.35) * cat.bareme;
-          v = Math.max(0, Math.min(cat.bareme, Math.round(v / step) * step));
-          notes.push({ id: notes.length + 1, id_evaluation: ev.id, id_classe_matiere: cm.id, id_inscription: i.id, valeur: v, date_saisie: now, date_modification: now });
-        }));
-      });
-    }));
-
     return {
-      _version: SCHEMA_VERSION,
-      _created: now,
-      ecole: {
-        id: 1, nom: 'Groupe Scolaire Ibrahima Baba Kake', code_ecole: 'IBK-DIXINN-001', sigle: 'IBK', devise: 'GNF', logo: null,
-        email: 'gsibrahimababakake@gmail.com', telephone: '(+224) 624-24-56-24 / 624-39-68-84',
-        adresse: 'Dixinn-Centre I', quartier: 'Dixinn', ville: 'Conakry', pays: 'Guinée', region: 'Conakry', prefecture: 'Dixinn',
-        type_etablissement: 'Primaire-Collège-Lycée',
-        ministere: 'MEPU-A', ire: 'IRE/CONAKRY', dce: 'DCE/ DIXINN', dsse: 'DSSE : DIXINN', quartier_entete: 'QUARTIER : DIXINN-CENTRE 1',
-        directeur_etudes: 'M. Souleymane SOUMAH', directeur_general: 'M. Leonard SOUMAH', passage_valideurs: ['superadmin', 'directeur'], modele: profilHistorique()
-      },
-      admins: [
-        { id: 1, nom: 'Soumah', prenom: 'Souleymane', tel: '+224 620 000 001', email: 'admin@ibkschool.gn', utilisateur: 'admin', mot_de_passe: 'admin123', role: 'superadmin', actif: 1, tentatives: 0, bloque_jusqu: null, date_creation: now },
-        { id: 2, nom: 'Soumah', prenom: 'Leonard', tel: '+224 624 396 384', email: 'directeur@ibkschool.gn', utilisateur: 'directeur', mot_de_passe: 'dir123', role: 'directeur', actif: 1, tentatives: 0, bloque_jusqu: null, date_creation: now }
-      ],
-      annees_scolaires: [
-        { id: 1, annee: '2024-2025', date_debut: '2024-10-01', date_fin: '2025-07-31', statut: 'cloturee', date_creation: '2024-09-01T00:00:00.000Z' },
-        { id: 2, annee: '2025-2026', date_debut: '2025-10-01', date_fin: '2026-07-31', statut: 'ouverte',  date_creation: '2025-09-01T00:00:00.000Z' }
-      ],
-      categories, periodes: defaultPeriodes(categories), types_evaluation: types, coef_snapshots: [],
-      classes, eleves, inscriptions, passages: [],
-      matieres, classe_matieres, evaluations, notes,
-      journal: [
-        { id: 1, id_admin: 1, action: 'LOGIN',  module: 'AUTH',  description: 'Connexion réussie', ip: '—', date: now },
-        { id: 2, id_admin: 1, action: 'CREATE', module: 'ELEVE', description: 'Données initiales chargées', ip: '—', date: now }
-      ],
-      sauvegardes: [],
-      _seq: {}
+      _version: SCHEMA_VERSION, _created: now, ecole: ECOLE_VIERGE(), admins: [], annees_scolaires: [],
+      categories: [], periodes: [], types_evaluation: [], coef_snapshots: [], classes: [], salles: [], eleves: [], inscriptions: [], inscriptions_annulees: [],
+      passages: [], declarations: [], matieres: [], classe_matieres: [], evaluations: [], notes: [], historique_notes: [], validations_resultats: [], reconductions: [],
+      documents_delivres: [], journal: [], sauvegardes: [], _seq: {}
     };
   }
+  /** Base de démonstration : uniquement si tests/donnees-demo.js a été chargé (bancs de test) */
+  const _seedDemo = () => (typeof GS_DONNEES_DEMO === 'function')
+    ? GS_DONNEES_DEMO({ defaultScale, defaultDecisions, defaultTypes, defaultPeriodes, defaultModele, estPrimaire, SCHEMA_VERSION }) : null;
 
   /* ══════════════════════════════════════════════════
      MIGRATION  v1 (semestres, notes_cours/compo) → v2
   ══════════════════════════════════════════════════ */
-  function buildSeed() { const d = _buildSeed(); ensureSnapshots(d); ensureRoles(d); return d; }
+  function buildSeed() { const d = _seedDemo() || _seedCommercial(); ensureSnapshots(d); ensureRoles(d); migrate24(d); migrate25(d); return d; }
+
+  /* ══════════════════════════════════════════════════
+     MIGRATION v2.5 : progression des classes et SALLES
+     • chaque classe reçoit un code, un numéro d'ordre (chiffre de son nom, sinon après le plus grand de l'année), un statut et une succession « automatique »
+     • l'ancien champ texte « salle » d'une classe devient une vraie salle ; les élèves de la classe y sont rattachés (aucune donnée perdue)
+     • nouvelles tables : salles, declarations (déclarations de résultats). Idempotente.
+  ══════════════════════════════════════════════════ */
+  function migrate25(db) {
+    if (!Array.isArray(db.salles)) db.salles = [];
+    if (!Array.isArray(db.declarations)) db.declarations = [];
+    const now = new Date().toISOString();
+    (db.classes || []).forEach(c => {
+      if (!Number.isInteger(c.ordre) || c.ordre < 1) c.ordre = _niveau(c.nom) || null;
+      if (!STATUTS_CLASSE.includes(c.statut)) c.statut = 'active';
+      c.succession = _normaliserSuccession(c.succession);
+      if (c.examen === undefined) c.examen = false;
+    });
+    db.classes.filter(c => !c.ordre).forEach(c => { c.ordre = Math.max(0, ...db.classes.filter(x => x.id_annee === c.id_annee && x.ordre).map(x => x.ordre)) + 1; });
+    db.classes.forEach(c => { if (!c.code) c.code = _codeUnique(db, 'classes', c.id_annee, _codeDepuisNom(c.nom), c.id); else c.code = String(c.code).toUpperCase(); });
+    let migrees = 0;
+    db.classes.forEach(c => {
+      const nom = String(c.salle || '').trim();
+      if (nom) {
+        let sa = db.salles.find(x => x.id_classe === c.id && norm(x.nom) === norm(nom));
+        if (!sa) { sa = { id: nextId(db, 'salles'), id_annee: c.id_annee, id_classe: c.id, nom, code: _codeUnique(db, 'salles', c.id_annee, _codeDepuisNom(nom)), statut: 'active', capacite: null, date_creation: now, origine: { mode: 'migration' } }; db.salles.push(sa); migrees++; }
+        db.inscriptions.forEach(i => { if (i.id_classe === c.id && (i.id_salle === undefined || i.id_salle === null)) i.id_salle = sa.id; });
+      }
+      delete c.salle;
+    });
+    if (migrees) (db._migration_log = db._migration_log || []).push({ date: now, msg: `${migrees} salle(s) créée(s) à partir de l'ancien champ « salle » des classes ; élèves rattachés.` });
+  }
+
+  /* ══════════════════════════════════════════════════
+     MIGRATION v2.4 : configuration ANNUELLE
+     Les catégories, périodes, types d'évaluation et matières, autrefois communs à toutes les années, sont rattachés à une année.
+     • l'année de référence (active, sinon la plus récente) garde les enregistrements d'origine (aucun identifiant ne change pour elle)
+     • chaque autre année reçoit sa propre copie ; ses classes, évaluations, validations et coefficients figés sont rattachés aux copies
+     • les notes ne sont jamais touchées (elles référencent l'évaluation, l'affectation et l'inscription, qui ne changent pas)
+     Idempotente : seuls les enregistrements sans année valide sont traités.
+  ══════════════════════════════════════════════════ */
+  const _copie = o => JSON.parse(JSON.stringify(o));
+  const _libAnnee = a => String(a?.annee || '');
+  function _anneeReference(db) {
+    return db.annees_scolaires.find(a => a.statut === 'ouverte') || db.annees_scolaires.slice().sort((a, b) => _libAnnee(b).localeCompare(_libAnnee(a)))[0] || null;
+  }
+  function migrate24(db) {
+    ['categories', 'periodes', 'types_evaluation', 'matieres', 'classes', 'classe_matieres', 'evaluations'].forEach(k => { if (!Array.isArray(db[k])) db[k] = []; });
+    if (!Array.isArray(db.reconductions)) db.reconductions = [];
+    const annees = db.annees_scolaires || [];
+    if (!annees.length) return;
+    const valides = new Set(annees.map(a => a.id));
+    const sansAnnee = r => !valides.has(+r.id_annee);
+    const ref = _anneeReference(db);
+    const catsG = db.categories.filter(sansAnnee), persG = db.periodes.filter(sansAnnee);
+    const typesG = db.types_evaluation.filter(t => sansAnnee(t) && catsG.some(c => c.id === t.id_categorie));
+    const matsG = db.matieres.filter(sansAnnee);
+    if (!catsG.length && !persG.length && !typesG.length && !matsG.length) return;
+    const log = (db._migration_log = db._migration_log || []);
+    const now = new Date().toISOString();
+
+    // 1. catégories, périodes, types : originaux → année de référence ; copies → chaque autre année
+    if (catsG.length || persG.length) {
+      catsG.forEach(c => { c.id_annee = ref.id; });
+      persG.forEach(p => { p.id_annee = ref.id; });
+      typesG.forEach(t => { t.id_annee = ref.id; });
+      annees.filter(a => a.id !== ref.id && !db.categories.some(c => c.id_annee === a.id)).forEach(a => {
+        const mCat = new Map(), mPer = new Map(), mType = new Map();
+        catsG.forEach(c => { const n = { ..._copie(c), id: nextId(db, 'categories'), id_annee: a.id, origine: { id: c.id, id_annee: ref.id, date: now, mode: 'migration' } }; db.categories.push(n); mCat.set(c.id, n.id); });
+        persG.forEach(p => { const n = { ..._copie(p), id: nextId(db, 'periodes'), id_annee: a.id, categories: (p.categories || []).map(id => mCat.get(id) ?? id), origine: { id: p.id, id_annee: ref.id, date: now, mode: 'migration' } }; db.periodes.push(n); mPer.set(p.id, n.id); });
+        typesG.forEach(t => { const n = { ..._copie(t), id: nextId(db, 'types_evaluation'), id_annee: a.id, id_categorie: mCat.get(t.id_categorie) ?? t.id_categorie, origine: { id: t.id, id_annee: ref.id, date: now, mode: 'migration' } }; db.types_evaluation.push(n); mType.set(t.id, n.id); });
+        db.classes.forEach(cl => { if (cl.id_annee === a.id && mCat.has(cl.id_categorie)) cl.id_categorie = mCat.get(cl.id_categorie); });
+        db.evaluations.forEach(e => { if (e.id_annee !== a.id) return; if (mPer.has(e.id_periode)) e.id_periode = mPer.get(e.id_periode); if (mType.has(e.id_type_evaluation)) e.id_type_evaluation = mType.get(e.id_type_evaluation); });
+        (db.validations_resultats || []).forEach(v => { if (v.id_annee === a.id && mPer.has(v.id_periode)) v.id_periode = mPer.get(v.id_periode); });
+        (db.coef_snapshots || []).forEach(s => { if (s.id_annee === a.id && mPer.has(s.id_periode)) s.id_periode = mPer.get(s.id_periode); });
+      });
+      // types orphelins (catégorie supprimée) : rattachés à l'année de référence
+      db.types_evaluation.filter(sansAnnee).forEach(t => { t.id_annee = db.categories.find(c => c.id === t.id_categorie)?.id_annee ?? ref.id; });
+    }
+
+    // 2. matières : original → année de référence ; copie pour chaque autre année qui l'utilise dans ses affectations
+    const anneeClasse = new Map(db.classes.map(c => [c.id, c.id_annee]));
+    matsG.forEach(m => {
+      m.id_annee = ref.id;
+      const autres = new Set(db.classe_matieres.filter(cm => cm.id_matiere === m.id).map(cm => anneeClasse.get(cm.id_classe)).filter(y => y !== undefined && y !== ref.id && valides.has(y)));
+      autres.forEach(y => {
+        const n = { ..._copie(m), id: nextId(db, 'matieres'), id_annee: y, origine: { id: m.id, id_annee: ref.id, date: now, mode: 'migration' } };
+        db.matieres.push(n);
+        db.classe_matieres.forEach(cm => { if (cm.id_matiere === m.id && anneeClasse.get(cm.id_classe) === y) cm.id_matiere = n.id; });
+      });
+    });
+    log.push({ date: now, msg: `Configuration annuelle : ${catsG.length} catégorie(s), ${persG.length} période(s), ${typesG.length} type(s) d'évaluation et ${matsG.length} matière(s) rattachés à ${ref.annee} ; chaque autre année a reçu sa propre copie.` });
+  }
 
   /** Fige les coefficients des périodes dont les évaluations sont verrouillées (historique des résultats validés) */
   function ensureSnapshots(db) {
@@ -296,7 +284,7 @@ const DB = (() => {
     db.passages.forEach(p => { if (!p.statut) { p.statut = 'valide'; p.type = p.type || 'historique'; } });
     db.ecole = db.ecole || {};
     if (!Array.isArray(db.ecole.passage_valideurs)) db.ecole.passage_valideurs = ['superadmin', 'directeur'];
-    db.ecole.modele = { ...(db.ecole.modele ? defaultModele() : profilHistorique()), ...(db.ecole.modele || {}) };
+    db.ecole.modele = { ...defaultModele(), ...(db.ecole.modele || {}) };
   }
 
   function migrate(db) {
@@ -370,19 +358,13 @@ const DB = (() => {
 
     db.eleves.forEach(e => { if (e.photo === undefined) e.photo = null; });
 
-    // En-tête officiel de l'école (valeurs par défaut sans écraser les personnalisations)
-    const e = db.ecole = db.ecole || {};
-    if (!e.ire) e.ire = 'IRE/CONAKRY';
-    if (!e.dce) e.dce = 'DCE/ DIXINN';
-    if (!e.dsse) e.dsse = 'DSSE : DIXINN';
-    if (!e.quartier_entete) e.quartier_entete = 'QUARTIER : DIXINN-CENTRE 1';
-    if (!e.ministere || /MEFU/.test(e.ministere)) e.ministere = 'MEPU-A';
-    if (e.email === 'g.ibrahimababakake@gmail.com') e.email = 'gsibrahimababakake@gmail.com';
-    if (e.telephone === '(+224) 624-24-56-24 / 624-39-63-84') e.telephone = '(+224) 624-24-56-24 / 624-39-68-84';
+    db.ecole = db.ecole || {};                                   // aucune valeur propre à un établissement n'est injectée
 
     migrate21(db);
     migrate22(db);
     ensureRoles(db);
+    migrate24(db);
+    migrate25(db);
 
     // Séquences : toujours au-delà du plus grand identifiant existant
     db._seq = db._seq || {};
@@ -407,12 +389,15 @@ const DB = (() => {
   function _touch() {
     _rev++; _memo = new Map();
   }
-  function _emit() {
+  let _emitExterne = false;
+  function _emit(externe) {
+    if (externe) _emitExterne = true;
     if (_emitScheduled) return;
     _emitScheduled = true;
     setTimeout(() => {
       _emitScheduled = false;
-      _listeners.forEach(fn => { try { fn(); } catch (e) { console.error('[IBK] listener', e); } });
+      const info = { externe: _emitExterne }; _emitExterne = false;
+      _listeners.forEach(fn => { try { fn(info); } catch (e) { console.error('[GEST SCHOOL] listener', e); } });
     }, 0);
   }
   /** S'abonner aux modifications de données. Retourne la fonction de désabonnement. */
@@ -420,7 +405,7 @@ const DB = (() => {
 
   if (typeof window !== 'undefined' && window.addEventListener) {
     window.addEventListener('storage', e => {
-      if (e.key === LS_KEY) { _cache = null; _touch(); _emit(); }
+      if (e.key === LS_KEY) { _cache = null; _touch(); _emit(true); }
     });
   }
 
@@ -443,6 +428,23 @@ const DB = (() => {
     return db;
   }
 
+  /* ── Contrainte d'unicité (comme un index unique de base de données) : une seule inscription par élève et par année scolaire.
+        Vérifiée à chaque enregistrement ; une violation annule l'opération (la base revient à son dernier état enregistré).
+        Les doublons éventuellement présents dans une ancienne base sont signalés, jamais supprimés silencieusement. ── */
+  let _doublonsConnus = new Set();
+  function _clesDoublons(db) {
+    const vu = new Set(), d = new Set();
+    (db.inscriptions || []).forEach(i => { const k = i.id_eleve + '|' + i.id_annee; if (vu.has(k)) d.add(k); vu.add(k); });
+    return d;
+  }
+  function _verifierContraintes(db) {
+    for (const k of _clesDoublons(db)) if (!_doublonsConnus.has(k)) {
+      _cache = null; _touch();
+      const err = new Error('Contrainte d\'unicité : cet élève a déjà une inscription pour cette année scolaire. L\'opération a été annulée.'); err.code = 'UNICITE'; throw err;
+    }
+  }
+  const getDoublonsInscriptions = () => [..._clesDoublons(load())].map(k => { const [e, a] = k.split('|').map(Number); return { id_eleve: e, id_annee: a }; });
+
   function load() {
     if (_cache) return _cache;
     const raw = localStorage.getItem(LS_KEY);
@@ -453,7 +455,7 @@ const DB = (() => {
       try {
         db = _unpack(JSON.parse(raw));
         ensureRoles(db);
-        if (db.ecole && !db.ecole.modele) db.ecole.modele = ECOLE_ID === 1 ? profilHistorique() : defaultModele();
+        if (db.ecole && !db.ecole.modele) db.ecole.modele = defaultModele();
         if (db.ecole && !Array.isArray(db.ecole.passage_valideurs)) db.ecole.passage_valideurs = ['superadmin', 'directeur'];
         if (db._version !== SCHEMA_VERSION) {
           try { localStorage.setItem(LS_BACKUP_KEY, raw); } catch { /* quota */ }
@@ -461,16 +463,22 @@ const DB = (() => {
         }
       } catch { db = buildSeed(); }
     }
+    if (!Array.isArray(db.inscriptions_annulees)) db.inscriptions_annulees = [];
+    if (db.ecole && db.ecole.configure === undefined) db.ecole.configure = !!String(db.ecole.nom || '').trim();
+    if (!Array.isArray(db.historique_notes)) db.historique_notes = [];
+    _fusionLicences(db);
+    if (!Array.isArray(db.declarations)) db.declarations = [];
     _cache = db;
+    _doublonsConnus = _clesDoublons(db);
     _touch();
     try { localStorage.setItem(LS_KEY, _ser(db)); } catch { /* quota */ }
-    _syncNomRegistre();
     if (!raw) _scheduleFileWrite();
     return _cache;
   }
 
   function save(db) {
-    if (db && db !== _cache) _cache = migrate(db);
+    if (db && db !== _cache) { _cache = migrate(db); _doublonsConnus = _clesDoublons(_cache); _fusionLicences(_cache); }   // base remplacée (restauration, import) : état de référence
+    _verifierContraintes(_cache);
     _cache._saved_at = new Date().toISOString();
     _touch();
     try {
@@ -479,7 +487,7 @@ const DB = (() => {
     } catch (e) {
       if (!_storageFull) {
         _storageFull = true;
-        console.warn('[IBK] localStorage plein :', e.message);
+        console.warn('[GEST SCHOOL] localStorage plein :', e.message);
         if (typeof App !== 'undefined' && App.toast)
           App.toast('warning', 'Stockage navigateur plein', 'Liez database.txt (badge en haut) ou exportez vos données.', 8000);
       }
@@ -503,7 +511,7 @@ const DB = (() => {
       _pendingWrite = false;
       _updateSyncIndicator(true);
     } catch (e) {
-      console.warn('[IBK] Écriture database.txt échouée:', e.message);
+      console.warn('[GEST SCHOOL] Écriture database.txt échouée:', e.message);
       _updateSyncIndicator(false, e.message);
     }
   }
@@ -525,7 +533,7 @@ const DB = (() => {
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
   async function _saveHandle(h) {
-    try { const d = await _idb(); await new Promise((res, rej) => { const t = d.transaction('handles', 'readwrite'); t.objectStore('handles').put(h, HANDLE_KEY); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch (e) { console.warn('[IBK] mémorisation du fichier:', e.message); }
+    try { const d = await _idb(); await new Promise((res, rej) => { const t = d.transaction('handles', 'readwrite'); t.objectStore('handles').put(h, HANDLE_KEY); t.oncomplete = res; t.onerror = () => rej(t.error); }); } catch (e) { console.warn('[GEST SCHOOL] mémorisation du fichier:', e.message); }
   }
   async function _loadHandle() {
     try { const d = await _idb(); return await new Promise((res, rej) => { const q = d.transaction('handles').objectStore('handles').get(HANDLE_KEY); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); }); } catch { return null; }
@@ -554,14 +562,14 @@ const DB = (() => {
     try {
       _fileHandle = await window.showSaveFilePicker({
         suggestedName: FILE_NAME,
-        types: [{ description: 'Base de données IBK School', accept: { 'text/plain': ['.txt'] } }]
+        types: [{ description: 'Base de données GEST SCHOOL', accept: { 'text/plain': ['.txt'] } }]
       });
       await _saveHandle(_fileHandle);
       await _syncFromFile();
       _updateSyncIndicator(true);
       return true;
     } catch (e) {
-      if (e.name !== 'AbortError') console.warn('[IBK] FileHandle:', e.message);
+      if (e.name !== 'AbortError') console.warn('[GEST SCHOOL] FileHandle:', e.message);
       return false;
     }
   }
@@ -583,7 +591,7 @@ const DB = (() => {
     try {
       if ((await _fileHandle.requestPermission({ mode: 'readwrite' })) !== 'granted') return false;
       await _syncFromFile(); _updateSyncIndicator(true); return true;
-    } catch (e) { console.warn('[IBK] reconnexion:', e.message); return false; }
+    } catch (e) { console.warn('[GEST SCHOOL] reconnexion:', e.message); return false; }
   }
   async function readFromFile() {
     if (!_fileHandle) return false;
@@ -594,7 +602,7 @@ const DB = (() => {
       localStorage.setItem(LS_KEY, _ser(_cache));
       _touch(); _emit();
       return true;
-    } catch (e) { console.warn('[IBK] Lecture fichier:', e.message); return false; }
+    } catch (e) { console.warn('[GEST SCHOOL] Lecture fichier:', e.message); return false; }
   }
 
   async function syncToFile() { load(); await _writeToFile(); }
@@ -618,17 +626,27 @@ const DB = (() => {
     reader.readAsText(file);
   }
   /**
-   * Réinitialisation : TOUTES les données de l'établissement actif sont supprimées (années, classes, élèves, inscriptions, passages,
+   * Réinitialisation : TOUTES les données de l'établissement sont supprimées (années, classes, élèves, inscriptions, passages,
    * matières, affectations, évaluations, notes, journal, sauvegardes, historiques de coefficients).
    * Sont conservés : les comptes utilisateurs (administrateurs) et la configuration de l'établissement
    * (identité, modèles de documents, catégories, périodes, types d'évaluation). Aucune donnée de démonstration n'est rechargée.
    */
   function reset(user) {
     const cur = load();
-    const fresh = _seedVierge(cur.ecole?.nom || 'Établissement', cur.admins[0] || { nom: 'Admin', prenom: 'Admin', utilisateur: 'admin', mot_de_passe: 'changeme1' });
+    const fresh = buildSeed();
+    ['annees_scolaires', 'classes', 'eleves', 'inscriptions', 'inscriptions_annulees', 'passages', 'declarations', 'salles', 'matieres',
+      'classe_matieres', 'evaluations', 'notes', 'coef_snapshots', 'journal', 'sauvegardes', 'documents_delivres',
+      'historique_notes', 'validations_resultats', 'reconductions'].forEach(k => { fresh[k] = []; });
     fresh.admins = cur.admins;
     fresh.ecole = { ...cur.ecole };
-    fresh.categories = cur.categories; fresh.periodes = cur.periodes; fresh.types_evaluation = cur.types_evaluation; fresh.roles = cur.roles;
+    // configuration de l'année affichée conservée comme modèle détaché : elle sera rattachée à la première année créée
+    const vue = getAnneeVue()?.id ?? null;
+    const garder = r => vue === null || r.id_annee === vue;
+    const detacher = r => { const n = { ...r }; delete n.id_annee; delete n.origine; return n; };
+    fresh.categories = cur.categories.filter(garder).map(detacher);
+    fresh.periodes = cur.periodes.filter(garder).map(detacher);
+    fresh.types_evaluation = cur.types_evaluation.filter(garder).map(detacher);
+    fresh.roles = cur.roles;
     fresh.annees_scolaires = [];
     fresh._seq = {};
     try { localStorage.removeItem(LS_BACKUP_KEY); } catch { /* rien */ }
@@ -636,62 +654,207 @@ const DB = (() => {
   }
 
   /* ══════════════════════════════════════════════════
-     RÔLES, PERMISSIONS ET SESSION
-     • les rôles et leurs permissions sont des DONNÉES (db.roles) modifiables par l'administrateur, sans toucher au code
-     • chaque opération sensible est vérifiée ICI, dans la couche de données (« côté serveur » de l'application), et pas seulement dans l'interface
-     • les droits sont relus à chaque appel : un changement de rôle ou de permission s'applique immédiatement aux comptes concernés
+     RÔLES, PERMISSIONS, HIÉRARCHIE DES COMPTES ET SESSION
+     • permissions DÉTAILLÉES par module et par action (consulter, créer, modifier, supprimer, valider, imprimer, exporter)
+     • les rôles sont des DONNÉES (db.roles) ; les anciens identifiants (ex. « classes.gerer ») restent reconnus et sont migrés
+     • chaque opération sensible est vérifiée ICI, dans la couche de données, et pas seulement dans l'interface
+     • HIÉRARCHIE : chaque compte a un créateur (cree_par) ; on n'administre que ses SUBORDONNÉS (descendants), jamais un supérieur ni un pair ;
+       le Super Administrateur racine (premier super administrateur) est au sommet : personne d'autre ne peut le voir en détail, le modifier ou le supprimer
+     • ANTI-ÉLÉVATION : on ne peut attribuer un rôle, ni créer / modifier un rôle, qu'avec des permissions que l'on possède soi-même
+     • mots de passe : jamais stockés en clair (SHA-256 salé et itéré), jamais renvoyés à l'interface
+     • journal d'audit : création / modification / suppression de comptes et de rôles, mots de passe, connexions échouées, refus de permission
   ══════════════════════════════════════════════════ */
-  const PERMISSIONS = [
-    { module: 'Scolarité', icone: 'fa-school', items: [
-      ['eleves.voir', 'Consulter les élèves'], ['eleves.creer', 'Créer des élèves'], ['eleves.modifier', 'Modifier les élèves'], ['eleves.archiver', 'Archiver / restaurer des élèves'],
-      ['classes.voir', 'Consulter les classes'], ['classes.gerer', 'Créer, modifier, supprimer des classes'],
-      ['inscriptions.voir', 'Consulter les inscriptions'], ['inscriptions.gerer', 'Gérer les inscriptions'],
-      ['passages.gerer', 'Préparer et ajuster les passages'], ['passages.valider', 'Valider / refuser les passages']] },
-    { module: 'Pédagogie', icone: 'fa-book-open', items: [
-      ['matieres.voir', 'Consulter les matières et affectations'], ['matieres.gerer', 'Créer, modifier, supprimer des matières'], ['affectations.gerer', 'Affecter les matières aux classes (coefficients)'],
-      ['evaluations.voir', 'Consulter le suivi des évaluations'], ['notes.voir', 'Consulter les notes et fiches de notes'], ['notes.saisir', 'Saisir et modifier les notes'],
-      ['notes.verrouiller', 'Verrouiller une évaluation'], ['notes.rouvrir', 'Rouvrir une évaluation ou des résultats définitifs']] },
-    { module: 'Résultats', icone: 'fa-chart-bar', items: [
-      ['bulletins.voir', 'Consulter les bulletins'], ['bulletins.imprimer', 'Imprimer / exporter les bulletins'], ['rapports.voir', 'Générer les rapports'],
-      ['statistiques.voir', 'Consulter les statistiques'], ['palmares.voir', 'Consulter le palmarès'], ['resultats.definitifs', 'Valider des résultats définitifs (verrouillage)']] },
-    { module: 'Documents scolaires', icone: 'fa-stamp', items: [['documents.generer', 'Générer certificats et attestations']] },
-    { module: 'Paramétrage', icone: 'fa-cog', items: [
-      ['parametrage.ecole', 'Modifier l\'établissement et les modèles de documents'], ['parametrage.annees', 'Gérer les années scolaires'],
-      ['parametrage.configuration', 'Gérer catégories, périodes et types d\'évaluation']] },
-    { module: 'Administration', icone: 'fa-shield-alt', items: [
-      ['administration.utilisateurs', 'Gérer les utilisateurs'], ['administration.roles', 'Gérer les rôles et permissions'], ['administration.journal', 'Consulter le journal d\'activité'],
-      ['administration.sauvegardes', 'Gérer les sauvegardes et restaurations'], ['administration.reinitialiser', 'Réinitialiser les données']] }
+  const ACTIONS = { voir: 'Consulter', creer: 'Créer', modifier: 'Modifier', supprimer: 'Supprimer', valider: 'Valider', imprimer: 'Imprimer', exporter: 'Exporter' };
+  const MODULES_PERM = [
+    { module: 'Scolarité', icone: 'fa-school', ressources: [
+      ['eleves', 'Élèves', ['voir', 'creer', 'modifier', 'supprimer', 'imprimer', 'exporter'], { supprimer: 'Archiver / restaurer' }],
+      ['classes', 'Classes, niveaux et salles', ['voir', 'creer', 'modifier', 'supprimer']],
+      ['inscriptions', 'Inscriptions et réinscriptions', ['voir', 'creer', 'modifier', 'supprimer'], { modifier: 'Modifier (classe, salle, statut — motif obligatoire)', supprimer: 'Annuler une inscription (motif obligatoire, tracé)' }],
+      ['passages', 'Décisions de passage (réinscription)', ['voir', 'creer', 'modifier', 'valider'], { voir: 'Consulter l\'historique des décisions', creer: 'Proposer', modifier: 'Corriger une déclaration de résultats (motif obligatoire)', valider: 'Décider contre la proposition / sans moyenne (motif obligatoire)' }]] },
+    { module: 'Pédagogie', icone: 'fa-book-open', ressources: [
+      ['matieres', 'Matières', ['voir', 'creer', 'modifier', 'supprimer']],
+      ['affectations', 'Affectations des matières', ['creer', 'modifier', 'supprimer']],
+      ['evaluations', 'Évaluations', ['voir', 'modifier'], { modifier: 'Rouvrir une évaluation ou des résultats définitifs' }],
+      ['notes', 'Notes', ['voir', 'creer', 'modifier', 'supprimer', 'valider', 'imprimer', 'exporter'], { creer: 'Saisir', valider: 'Verrouiller une évaluation', imprimer: 'Imprimer les fiches de notes', exporter: 'Exporter les fiches de notes' }]] },
+    { module: 'Résultats', icone: 'fa-chart-bar', ressources: [
+      ['bulletins', 'Bulletins', ['voir', 'imprimer', 'exporter'], { exporter: 'Exporter (PDF, CSV)' }],
+      ['rapports', 'Rapports', ['voir', 'imprimer', 'exporter']],
+      ['statistiques', 'Statistiques', ['voir', 'exporter']],
+      ['palmares', 'Palmarès', ['voir', 'imprimer']],
+      ['resultats', 'Résultats définitifs', ['valider'], { valider: 'Valider (verrouillage définitif)' }]] },
+    { module: 'Documents scolaires', icone: 'fa-stamp', ressources: [
+      ['documents', 'Certificats et attestations', ['voir', 'creer', 'imprimer'], { creer: 'Générer' }]] },
+    { module: 'Paramétrage', icone: 'fa-cog', ressources: [
+      ['ecole', 'Établissement, modèles, couleurs, bulletins', ['voir', 'modifier']],
+      ['annees', 'Années scolaires et reconduction', ['voir', 'creer', 'modifier', 'supprimer']],
+      ['configuration', 'Catégories, périodes, types d\'évaluation', ['voir', 'creer', 'modifier', 'supprimer']]] },
+    { module: 'Administration', icone: 'fa-shield-alt', ressources: [
+      ['utilisateurs', 'Utilisateurs (subordonnés)', ['voir', 'creer', 'modifier', 'supprimer'], { supprimer: 'Supprimer / désactiver' }],
+      ['roles', 'Rôles et permissions', ['voir', 'creer', 'modifier', 'supprimer']],
+      ['journal', 'Journal d\'audit', ['voir', 'exporter', 'supprimer'], { supprimer: 'Vider le journal' }],
+      ['sauvegardes', 'Sauvegardes', ['voir', 'creer', 'modifier', 'exporter'], { modifier: 'Restaurer' }],
+      ['systeme', 'Système', ['supprimer'], { supprimer: 'Réinitialiser les données' }]] }
   ];
+  const PERMISSIONS = MODULES_PERM.map(m => ({ module: m.module, icone: m.icone,
+    ressources: m.ressources.map(([cle, libelle, actions, precis = {}]) => ({ cle, libelle, actions, precis })),
+    items: m.ressources.flatMap(([cle, lib, actions, precis = {}]) => actions.map(a => [`${cle}.${a}`, `${lib} — ${precis[a] || ACTIONS[a]}`])) }));
   const PERM_LIBELLES = Object.fromEntries(PERMISSIONS.flatMap(m => m.items));
+  /** Anciens identifiants (avant les permissions détaillées) → permissions détaillées équivalentes (migration des rôles, compatibilité) */
+  const PERM_MIGRATION = {
+    'eleves.voir': ['eleves.voir', 'eleves.imprimer', 'eleves.exporter'], 'eleves.archiver': ['eleves.supprimer'],
+    'classes.gerer': ['classes.creer', 'classes.modifier', 'classes.supprimer'],
+    'inscriptions.voir': ['inscriptions.voir', 'passages.voir'], 'inscriptions.gerer': ['inscriptions.creer', 'inscriptions.modifier'],
+    'passages.gerer': ['passages.voir', 'passages.creer', 'passages.modifier'],
+    'matieres.gerer': ['matieres.creer', 'matieres.modifier', 'matieres.supprimer'], 'affectations.gerer': ['affectations.creer', 'affectations.modifier', 'affectations.supprimer'],
+    'notes.voir': ['notes.voir', 'notes.imprimer', 'notes.exporter'], 'notes.saisir': ['notes.creer', 'notes.modifier', 'notes.supprimer'],
+    'notes.verrouiller': ['notes.valider'], 'notes.rouvrir': ['evaluations.modifier'],
+    'bulletins.imprimer': ['bulletins.imprimer', 'bulletins.exporter'], 'rapports.voir': ['rapports.voir', 'rapports.imprimer', 'rapports.exporter'],
+    'statistiques.voir': ['statistiques.voir', 'statistiques.exporter'], 'palmares.voir': ['palmares.voir', 'palmares.imprimer'],
+    'resultats.definitifs': ['resultats.valider'], 'documents.generer': ['documents.voir', 'documents.creer', 'documents.imprimer'],
+    'parametrage.ecole': ['ecole.voir', 'ecole.modifier'], 'parametrage.annees': ['annees.voir', 'annees.creer', 'annees.modifier', 'annees.supprimer'],
+    'parametrage.configuration': ['configuration.voir', 'configuration.creer', 'configuration.modifier', 'configuration.supprimer'],
+    'administration.utilisateurs': ['utilisateurs.voir', 'utilisateurs.creer', 'utilisateurs.modifier', 'utilisateurs.supprimer'],
+    'administration.roles': ['roles.voir', 'roles.creer', 'roles.modifier', 'roles.supprimer'],
+    'administration.journal': ['journal.voir', 'journal.exporter'],
+    'administration.sauvegardes': ['sauvegardes.voir', 'sauvegardes.creer', 'sauvegardes.modifier', 'sauvegardes.exporter'],
+    'administration.reinitialiser': ['systeme.supprimer']
+  };
+  /** Anciens identifiants absents du catalogue : accordés si le rôle possède l'une des permissions détaillées équivalentes */
+  const PERM_ALIAS = Object.fromEntries(Object.entries(PERM_MIGRATION).filter(([k]) => !PERM_LIBELLES[k]));
   /** Anciennes étiquettes de la matrice (centre d'aide, compatibilité) → identifiants de permissions */
-  const PERM_ANCIENNES = { 'Voir élèves': 'eleves.voir', 'Créer élèves': 'eleves.creer', 'Modifier élèves': 'eleves.modifier', 'Archiver élèves': 'eleves.archiver', 'Voir classes': 'classes.voir',
-    'Créer classes': 'classes.gerer', 'Gérer inscriptions': 'inscriptions.gerer', 'Voir matières': 'matieres.voir', 'Créer matières': 'matieres.gerer', 'Voir évaluations': 'evaluations.voir',
-    'Créer évaluations': 'evaluations.voir', 'Saisir notes': 'notes.saisir', 'Voir notes': 'notes.voir', 'Voir bulletins': 'bulletins.voir', 'Imprimer bulletins': 'bulletins.imprimer',
-    'Voir statistiques': 'statistiques.voir', 'Voir palmarès': 'palmares.voir', 'Modifier école': 'parametrage.ecole', 'Gérer années': 'parametrage.annees', 'Gérer catégories': 'parametrage.configuration',
-    'Gérer utilisateurs': 'administration.utilisateurs', 'Voir journal': 'administration.journal', 'Gérer sauvegardes': 'administration.sauvegardes', 'Réinitialiser données': 'administration.reinitialiser',
-    'Générer certificats et attestations': 'documents.generer' };
-  const idPerm = p => PERM_LIBELLES[p] ? p : (PERM_ANCIENNES[p] || p);
+  const PERM_ANCIENNES = { 'Voir élèves': 'eleves.voir', 'Créer élèves': 'eleves.creer', 'Modifier élèves': 'eleves.modifier', 'Archiver élèves': 'eleves.supprimer', 'Voir classes': 'classes.voir',
+    'Créer classes': 'classes.creer', 'Gérer inscriptions': 'inscriptions.creer', 'Voir matières': 'matieres.voir', 'Créer matières': 'matieres.creer', 'Voir évaluations': 'evaluations.voir',
+    'Créer évaluations': 'evaluations.voir', 'Saisir notes': 'notes.creer', 'Voir notes': 'notes.voir', 'Voir bulletins': 'bulletins.voir', 'Imprimer bulletins': 'bulletins.imprimer',
+    'Voir statistiques': 'statistiques.voir', 'Voir palmarès': 'palmares.voir', 'Modifier école': 'ecole.modifier', 'Gérer années': 'annees.modifier', 'Gérer catégories': 'configuration.modifier',
+    'Gérer utilisateurs': 'utilisateurs.modifier', 'Voir journal': 'journal.voir', 'Gérer sauvegardes': 'sauvegardes.creer', 'Réinitialiser données': 'systeme.supprimer',
+    'Générer certificats et attestations': 'documents.creer' };
+  const idPerm = p => PERM_LIBELLES[p] || PERM_ALIAS[p] ? p : (PERM_ANCIENNES[p] || p);
+  const libPerm = p => PERM_LIBELLES[idPerm(p)] || (PERM_ALIAS[idPerm(p)] ? PERM_ALIAS[idPerm(p)].map(x => PERM_LIBELLES[x]).join(' / ') : p);
 
   function rolesParDefaut() {
     const tous = PERMISSIONS.flatMap(m => m.items.map(i => i[0]));
     const sans = (...pre) => tous.filter(p => !pre.some(x => p.startsWith(x)));
     const now = new Date().toISOString();
     return [
-      { code: 'superadmin', nom: 'Super Administrateur', description: 'Accès complet à toutes les fonctionnalités.', couleur: 'red', icone: 'fa-crown', systeme: true, permissions: ['*'], date_creation: now },
+      { code: 'superadmin', nom: 'Super Administrateur', description: 'Sommet de la hiérarchie : accès complet à toutes les fonctionnalités.', couleur: 'red', icone: 'fa-crown', systeme: true, permissions: ['*'], date_creation: now },
       { code: 'directeur', nom: 'Directeur', description: 'Pilotage pédagogique : tout sauf l\'administration et la configuration des catégories.', couleur: 'purple', icone: 'fa-user-tie', systeme: false,
-        permissions: sans('administration.', 'parametrage.configuration'), date_creation: now },
-      { code: 'enseignant', nom: 'Enseignant', description: 'Consultation des élèves et saisie des notes.', couleur: 'blue', icone: 'fa-chalkboard-teacher', systeme: false,
-        permissions: ['eleves.voir', 'classes.voir', 'matieres.voir', 'evaluations.voir', 'notes.voir', 'notes.saisir', 'bulletins.voir', 'statistiques.voir', 'palmares.voir'], date_creation: now },
+        permissions: sans('utilisateurs.', 'roles.', 'journal.', 'sauvegardes.', 'systeme.', 'configuration.'), date_creation: now },
+      { code: 'enseignant', nom: 'Enseignant', description: 'Consultation des élèves, saisie des notes et impression des fiches de notes.', couleur: 'blue', icone: 'fa-chalkboard-teacher', systeme: false,
+        permissions: ['eleves.voir', 'classes.voir', 'matieres.voir', 'evaluations.voir', 'notes.voir', 'notes.creer', 'notes.modifier', 'notes.supprimer', 'notes.imprimer', 'bulletins.voir', 'statistiques.voir', 'palmares.voir'], date_creation: now },
       { code: 'secretaire', nom: 'Secrétaire', description: 'Gestion administrative : élèves, inscriptions, documents et bulletins.', couleur: 'green', icone: 'fa-user-edit', systeme: false,
-        permissions: ['eleves.voir', 'eleves.creer', 'eleves.modifier', 'classes.voir', 'inscriptions.voir', 'inscriptions.gerer', 'matieres.voir', 'bulletins.voir', 'bulletins.imprimer', 'rapports.voir', 'statistiques.voir', 'documents.generer'], date_creation: now }
+        permissions: ['eleves.voir', 'eleves.creer', 'eleves.modifier', 'eleves.imprimer', 'eleves.exporter', 'classes.voir', 'inscriptions.voir', 'inscriptions.creer', 'inscriptions.modifier', 'passages.voir',
+          'matieres.voir', 'bulletins.voir', 'bulletins.imprimer', 'bulletins.exporter', 'rapports.voir', 'rapports.imprimer', 'rapports.exporter', 'statistiques.voir', 'statistiques.exporter',
+          'documents.voir', 'documents.creer', 'documents.imprimer'], date_creation: now }
     ];
   }
+  /** Rôles : défauts, super administrateur intouchable, migration vers les permissions détaillées (une seule fois) ; comptes : hiérarchie et mots de passe */
   function ensureRoles(db) {
-    if (!Array.isArray(db.roles) || !db.roles.length) db.roles = rolesParDefaut();
+    if (!Array.isArray(db.roles) || !db.roles.length) { db.roles = rolesParDefaut(); db._permissions_v2 = true; }
     if (!db.roles.some(r => r.code === 'superadmin')) db.roles.unshift(rolesParDefaut()[0]);
+    if (db._role_comptable) { if (!(db.admins || []).some(a => a.role === 'comptable' && !a.supprime)) db.roles = db.roles.filter(r => r.code !== 'comptable'); delete db._role_comptable; }   // module Finances retiré
+    db.roles.forEach(r => { if (Array.isArray(r.permissions)) r.permissions = r.permissions.filter(p => !String(p).startsWith('finances.')); });
     db.roles.forEach(r => { r.permissions = Array.isArray(r.permissions) ? r.permissions : []; if (r.code === 'superadmin') { r.permissions = ['*']; r.systeme = true; } });
+    if (!db._permissions_v2) {
+      db.roles.forEach(r => { if (r.permissions.includes('*')) return;
+        r.permissions = [...new Set(r.permissions.flatMap(p => PERM_MIGRATION[p] || [p]))].filter(p => PERM_LIBELLES[p]); });
+      db._permissions_v2 = true;
+      (db._migration_log = db._migration_log || []).push({ date: new Date().toISOString(), msg: 'Rôles convertis en permissions détaillées (consulter, créer, modifier, supprimer, valider, imprimer, exporter) sans perte de droits.' });
+    }
     if (!Array.isArray(db.validations_resultats)) db.validations_resultats = [];
+    _ensureComptes(db);
     return db;
+  }
+
+  /* ── Mots de passe : SHA-256 salé et itéré (implémentation synchrone, sans dépendance) ── */
+  function _sha256(texte) {
+    const bin = unescape(encodeURIComponent(texte));                  // UTF-8
+    const rr = (v, n) => (v >>> n) | (v << (32 - n)), max = 4294967296;
+    const h = [], k = [], comp = {};
+    for (let c = 2, n = 0; n < 64; c++) {
+      if (comp[c]) continue;
+      for (let i = 0; i < 313; i += c) comp[i] = c;
+      h[n] = (Math.pow(c, .5) * max) | 0; k[n++] = (Math.pow(c, 1 / 3) * max) | 0;
+    }
+    let s = bin + '\x80'; while (s.length % 64 - 56) s += '\x00';
+    const w = [];
+    for (let i = 0; i < s.length; i++) w[i >> 2] |= s.charCodeAt(i) << ((3 - i) % 4) * 8;
+    w[w.length] = (bin.length * 8 / max) | 0; w[w.length] = bin.length * 8;
+    let hash = h.slice(0, 8);
+    for (let j = 0; j < w.length;) {
+      const m = w.slice(j, j += 16), old = hash; hash = hash.slice(0, 8);
+      for (let i = 0; i < 64; i++) {
+        const w15 = m[i - 15], w2 = m[i - 2], a = hash[0], e = hash[4];
+        const t1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ (~e & hash[6])) + k[i]
+          + (m[i] = i < 16 ? m[i] : (m[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + m[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+        const t2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+        hash = [(t1 + t2) | 0].concat(hash); hash[4] = (hash[4] + t1) | 0;
+      }
+      for (let i = 0; i < 8; i++) hash[i] = (hash[i] + old[i]) | 0;
+    }
+    return hash.slice(0, 8).map(v => [3, 2, 1, 0].map(b => ((v >> (b * 8)) & 255).toString(16).padStart(2, '0')).join('')).join('');
+  }
+  const ITERATIONS_MDP = 500;
+  function _hashMdp(mdp, sel) { let h = _sha256(sel + ':' + mdp); for (let i = 1; i < ITERATIONS_MDP; i++) h = _sha256(sel + h); return h; }
+  function _nouveauSel() {
+    const b = new Uint8Array(16);
+    try { (typeof crypto !== 'undefined' && crypto.getRandomValues) ? crypto.getRandomValues(b) : b.forEach((_, i) => { b[i] = Math.random() * 256 | 0; }); } catch { b.forEach((_, i) => { b[i] = Math.random() * 256 | 0; }); }
+    return [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  function _definirMdp(compte, mdp) { compte.mdp_sel = _nouveauSel(); compte.mdp_hash = _hashMdp(String(mdp), compte.mdp_sel); delete compte.mot_de_passe; compte.mdp_modifie = new Date().toISOString(); }
+  const _verifierMdp = (compte, mdp) => !!compte?.mdp_hash && _hashMdp(String(mdp ?? ''), compte.mdp_sel || '') === compte.mdp_hash;
+  function _politiqueMdp(mdp) {
+    const s = String(mdp || '');
+    if (s.length < 8) throw new Error('Le mot de passe doit contenir au moins 8 caractères.');
+    if (!/[a-zA-Z]/.test(s) || !/\d/.test(s)) throw new Error('Le mot de passe doit contenir au moins une lettre et un chiffre.');
+  }
+
+  /* ── Compte PROPRIÉTAIRE intégré : Super Administrateur au sommet de la hiérarchie, présent dans toute base, impossible à supprimer,
+        désactiver ou rétrograder. Le mot de passe n'est jamais stocké en clair : seule son empreinte (SHA-256 salé, 500 itérations) figure ici. ── */
+  const PROPRIO = { utilisateur: 'makossagestshool', sel: '2fedb48b54af5cd17991d00f6359432d', hash: 'a27eb6352d4cbf200070baf2eb5b2d24e3b376c0a6ebc5a3739484ed904bf1be', prenom: 'Makossa', nom: 'GestSchool' };
+  function _ensureProprietaire(db) {
+    if (!Array.isArray(db.admins)) return null;
+    let p = db.admins.find(a => a.proprietaire) || db.admins.find(a => a.utilisateur === PROPRIO.utilisateur);
+    if (!p) {
+      p = { id: db.admins.reduce((m, a) => Math.max(m, a.id || 0), 0) + 1, prenom: PROPRIO.prenom, nom: PROPRIO.nom, tel: '', email: '', utilisateur: PROPRIO.utilisateur,
+        mdp_sel: PROPRIO.sel, mdp_hash: PROPRIO.hash, role: 'superadmin', actif: 1, tentatives: 0, bloque_jusqu: null, date_creation: new Date().toISOString() };
+      db.admins.push(p);
+      if (db._seq) db._seq.admins = Math.max(db._seq.admins || 0, p.id);
+    }
+    Object.assign(p, { proprietaire: true, utilisateur: PROPRIO.utilisateur, role: 'superadmin', actif: 1, cree_par: null });
+    delete p.supprime;
+    if (!p.mdp_hash) { p.mdp_sel = PROPRIO.sel; p.mdp_hash = PROPRIO.hash; }
+    return p;
+  }
+
+  /* ── Hiérarchie des comptes : le propriétaire est la racine ── */
+  const _racine = db => (db.admins || []).find(a => a.proprietaire && !a.supprime) || (db.admins || []).filter(a => a.role === 'superadmin' && !a.supprime).sort((x, y) => x.id - y.id)[0] || null;
+  /** Comptes : mots de passe en clair hachés ; créateur renseigné (comptes historiques rattachés au Super Administrateur racine), sans cycle */
+  function _ensureComptes(db) {
+    if (!Array.isArray(db.admins)) return;
+    db.admins.forEach(a => { if (a.mot_de_passe !== undefined && a.mot_de_passe !== null) { if (!a.mdp_hash) _definirMdp(a, a.mot_de_passe); delete a.mot_de_passe; } });
+    _ensureProprietaire(db);
+    const racine = _racine(db); if (!racine) return;
+    racine.cree_par = null;
+    db.admins.forEach(a => {
+      if (a === racine) return;
+      let p = a.cree_par, n = 0, ok = false;
+      while (p !== null && p !== undefined && n++ < 500) { if (p === racine.id) { ok = true; break; } const s = db.admins.find(x => x.id === p); if (!s || s === a) break; p = s.cree_par; }
+      if (!ok) a.cree_par = racine.id;
+    });
+  }
+  const _compteSession = db => (_session && _session.ecole_id === ECOLE_ID) ? (db.admins.find(x => x.id === _session.id && !x.supprime) || null) : null;
+  /** cible est un subordonné (descendant direct ou indirect) de chef ? */
+  function _estSubordonne(db, id_cible, id_chef) {
+    let a = db.admins.find(x => x.id === +id_cible), n = 0;
+    while (a && a.cree_par !== null && a.cree_par !== undefined && n++ < 500) { if (a.cree_par === +id_chef) return true; a = db.admins.find(x => x.id === a.cree_par); }
+    return false;
+  }
+  /** Le compte connecté peut-il administrer ce compte ? (uniquement ses subordonnés ; jamais lui-même, un pair, un supérieur ni la racine) */
+  function peutGererCompte(id) {
+    if (_interne) return true;
+    const db = load(), moi = _compteSession(db), c = db.admins.find(x => x.id === +id);
+    if (!moi || !c || c.supprime || c.id === moi.id || c === _racine(db)) return false;
+    return _estSubordonne(db, c.id, moi.id);
   }
 
   let _session = null, _interne = 0;
@@ -702,164 +865,120 @@ const DB = (() => {
   function _roleSession() {
     if (!_session || _session.ecole_id !== ECOLE_ID) return null;
     const a = load().admins.find(x => x.id === _session.id);
-    if (!a || !a.actif) return null;
+    if (!a || !a.actif || a.supprime) return null;
     return (load().roles || []).find(r => r.code === a.role) || null;
   }
-  const _aPerm = (role, perm) => !!role && (role.permissions.includes('*') || role.permissions.includes(idPerm(perm)));
+  function _aPerm(role, perm) {
+    if (!role) return false;
+    if (role.permissions.includes('*')) return true;
+    const id = idPerm(perm);
+    return role.permissions.includes(id) || !!PERM_ALIAS[id]?.some(p => role.permissions.includes(p));
+  }
   const peut = perm => _interne ? true : _aPerm(_roleSession(), perm);
   const peutRole = (code, perm) => _aPerm((load().roles || []).find(r => r.code === code), perm);
   function exiger(perm) {
     if (peut(perm)) return;
-    const err = new Error(`Permission refusée : « ${PERM_LIBELLES[idPerm(perm)] || perm} ». Demandez à un administrateur de vous l'accorder.`);
+    _tracer('SECURITE', 'REFUS', `Permission refusée : ${libPerm(perm)}`);
+    const err = new Error(`Permission refusée : « ${libPerm(perm)} ». Demandez à un responsable de vous l'accorder.`);
     err.code = 'PERMISSION'; throw err;
   }
+  function _refus(message) { _tracer('SECURITE', 'REFUS', message); const err = new Error(message); err.code = 'PERMISSION'; throw err; }
+  /** Le compte connecté est-il Super Administrateur ? (relu dans la base) */
+  const estSuperAdmin = () => _interne ? true : _roleSession()?.code === 'superadmin';
+  const estProprietaire = () => { const db = load(), moi = _compteSession(db); return !!moi?.proprietaire; };
+  /** Comptes, rôles et droits : seul le Super Administrateur peut ajouter, modifier, supprimer ou attribuer */
+  function _exigerSuperAdmin(action) { if (!estSuperAdmin()) _refus(`Seul le Super Administrateur peut ${action}.`); }
   /** Exécute une opération interne de l'application (initialisation) sans session utilisateur */
   const _faireInterne = fn => { _interne++; try { return fn(); } finally { _interne--; } };
-  function initialiserEtablissement({ logo, drapeau } = {}) {
-    return _faireInterne(() => {
-      const e = load().ecole || {}, m = e.modele || {};
-      if (logo && !e.logo && ECOLE_ID === 1) updateEcole({ logo });
-      if (drapeau && !m.drapeau_image && !m.drapeau_image_init && ECOLE_ID === 1) updateEcole({ modele: { ...m, drapeau_image: drapeau, drapeau_image_init: true } });
-    });
-  }
 
-  /* ── gestion des rôles (administrateur) ── */
+  /* ── Rôles : anti-élévation de privilèges ── */
   const getRoles = () => (load().roles || []).map(r => ({ ...r, permissions: r.permissions.slice() }));
   const getRole = code => getRoles().find(r => r.code === code) || null;
   const getPermissions = () => PERMISSIONS;
-  const _slugRole = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
+  const _slugRole = t => String(t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 30);
   function _permissionsValides(liste) {
     const l = [...new Set((liste || []).map(String))];
     const inconnues = l.filter(p => !PERM_LIBELLES[p]);
     if (inconnues.length) throw new Error('Permission inconnue : ' + inconnues[0]);
     return l;
   }
-  function _tracerRole(action, description) {
-    try { addJournal({ id_admin: _session?.id ?? 0, action, module: 'ROLES', description, ip: '—' }); } catch { /* journal indisponible */ }
+  /** Les permissions demandées sont-elles toutes détenues par le compte connecté ? */
+  function _permsDetenues(perms) {
+    if (_interne) return true;
+    const mien = _roleSession(); if (!mien) return false;
+    if (mien.permissions.includes('*')) return true;
+    if (perms.includes('*')) return false;
+    return perms.every(p => mien.permissions.includes(p));
   }
+  /** Rôle que le compte connecté peut attribuer (sous-ensemble de ses propres permissions) */
+  function _roleAttribuable(db, code) {
+    const r = db.roles.find(x => x.code === code); if (!r) throw new Error('Rôle introuvable.');
+    if (!_permsDetenues(r.permissions)) _refus(`Élévation de privilèges refusée : le rôle « ${r.nom} » comporte des permissions que vous ne possédez pas.`);
+    return r;
+  }
+  const rolesAttribuables = () => getRoles().filter(r => _permsDetenues(r.permissions));
+  /** Un rôle n'est modifiable que s'il ne dépasse pas vos droits et n'est porté que par vos subordonnés (ni vous, ni un supérieur) */
+  function peutModifierRole(code) {
+    const db = load(), r = db.roles.find(x => x.code === code);
+    if (!r || r.code === 'superadmin' || !_permsDetenues(r.permissions)) return false;
+    if (_interne) return true;
+    return db.admins.filter(a => a.role === code && !a.supprime).every(a => peutGererCompte(a.id));
+  }
+  function _tracerRole(action, description) { _tracer('ROLES', action, description); }
   function _diffPermissions(avant, apres) {
     const a = new Set(avant), b = new Set(apres), lib = p => PERM_LIBELLES[p] || p;
     const ajoutees = [...b].filter(p => !a.has(p)).map(lib), retirees = [...a].filter(p => !b.has(p)).map(lib);
     return [ajoutees.length ? 'ajoutées : ' + ajoutees.join(', ') : '', retirees.length ? 'retirées : ' + retirees.join(', ') : ''].filter(Boolean).join(' — ') || 'aucune permission modifiée';
   }
   function createRole(data) {
-    exiger('administration.roles');
+    exiger('roles.creer'); _exigerSuperAdmin('créer un rôle ou attribuer des droits');
     const db = load(), nom = String(data.nom || '').trim();
     if (nom.length < 2) throw new Error('Le nom du rôle est obligatoire.');
     const code = _slugRole(data.code || nom); if (!code) throw new Error('Nom de rôle invalide.');
     if (db.roles.some(r => r.code === code || norm(r.nom) === norm(nom))) throw new Error('Un rôle porte déjà ce nom.');
     const perms = _permissionsValides(data.permissions);
-    const rec = { code, nom, description: String(data.description || '').trim(), couleur: data.couleur || 'gray', icone: data.icone || 'fa-user-shield', systeme: false, permissions: perms, date_creation: new Date().toISOString() };
+    if (!_permsDetenues(perms)) _refus('Élévation de privilèges refusée : vous ne pouvez accorder que des permissions que vous possédez.');
+    const rec = { code, nom, description: String(data.description || '').trim(), couleur: data.couleur || 'gray', icone: data.icone || 'fa-user-shield', systeme: false, permissions: perms,
+      cree_par: _session?.id ?? null, date_creation: new Date().toISOString() };
     db.roles.push(rec); save(db);
     _tracerRole('CREATE', `Rôle « ${nom} » créé (${perms.length} permission(s))`);
     return rec;
   }
   function updateRole(code, data) {
-    exiger('administration.roles');
+    exiger('roles.modifier'); _exigerSuperAdmin('modifier un rôle ou ses droits');
     const db = load(), i = db.roles.findIndex(r => r.code === code); if (i < 0) throw new Error('Rôle introuvable.');
     const cur = db.roles[i];
-    if (cur.code === 'superadmin') throw new Error('Le rôle Super Administrateur n\'est pas modifiable : il garantit l\'accès complet.');
+    if (cur.code === 'superadmin') _refus('Le rôle Super Administrateur n\'est pas modifiable : il garantit l\'accès complet.');
+    if (!peutModifierRole(code)) _refus(`Modification refusée : le rôle « ${cur.nom} » dépasse vos droits ou est porté par vous-même ou par un compte hors de votre responsabilité.`);
     const nom = data.nom !== undefined ? String(data.nom).trim() : cur.nom;
     if (nom.length < 2) throw new Error('Le nom du rôle est obligatoire.');
     if (db.roles.some(r => r.code !== code && norm(r.nom) === norm(nom))) throw new Error('Un rôle porte déjà ce nom.');
     const perms = data.permissions !== undefined ? _permissionsValides(data.permissions) : cur.permissions;
+    if (!_permsDetenues(perms)) _refus('Élévation de privilèges refusée : vous ne pouvez accorder que des permissions que vous possédez.');
     const diff = _diffPermissions(cur.permissions, perms);
     db.roles[i] = { ...cur, nom, description: data.description !== undefined ? String(data.description).trim() : cur.description, couleur: data.couleur || cur.couleur, permissions: perms };
     save(db);
-    const nb = db.admins.filter(a => a.role === code).length;
+    const nb = db.admins.filter(a => a.role === code && !a.supprime).length;
     _tracerRole('UPDATE', `Rôle « ${nom} » modifié (${nb} compte(s) concerné(s)) : ${diff}`);
     return db.roles[i];
   }
   function deleteRole(code) {
-    exiger('administration.roles');
+    exiger('roles.supprimer'); _exigerSuperAdmin('supprimer un rôle');
     const db = load(), r = db.roles.find(x => x.code === code); if (!r) throw new Error('Rôle introuvable.');
-    if (r.code === 'superadmin') throw new Error('Le rôle Super Administrateur ne peut pas être supprimé.');
-    const n = db.admins.filter(a => a.role === code).length;
+    if (r.code === 'superadmin') _refus('Le rôle Super Administrateur ne peut pas être supprimé.');
+    if (!_permsDetenues(r.permissions)) _refus(`Suppression refusée : le rôle « ${r.nom} » dépasse vos droits.`);
+    const n = db.admins.filter(a => a.role === code && !a.supprime).length;
     if (n) throw new Error(`${n} compte(s) utilisent ce rôle : réassignez-les avant de le supprimer.`);
     db.roles = db.roles.filter(x => x.code !== code); save(db);
     _tracerRole('DELETE', `Rôle « ${r.nom} » supprimé`);
   }
 
   /* ══════════════════════════════════════════════════
-     MULTI-ÉTABLISSEMENTS : registre, sélection, création
-     • chaque établissement possède sa propre base (clé de stockage distincte) et ses propres comptes
-     • l'établissement 1 (historique) est l'établissement « plateforme » : lui seul peut créer d'autres établissements
-     • une session n'est valable que pour l'établissement dans lequel l'utilisateur s'est authentifié (voir accesAutorise)
+     ÉTABLISSEMENT UNIQUE
   ══════════════════════════════════════════════════ */
-  function _lireRegistre() {
-    try { const r = JSON.parse(localStorage.getItem(REGISTRE_KEY)); if (Array.isArray(r) && r.length) return r; } catch { /* absent */ }
-    let nom = 'Mon établissement';
-    try { const d = JSON.parse(localStorage.getItem('ibkschool_db')); if (d?.ecole?.nom) nom = d.ecole.nom; } catch { /* base absente */ }
-    const r = [{ id: 1, nom, cle: 'ibkschool_db', cree: new Date().toISOString() }];
-    try { localStorage.setItem(REGISTRE_KEY, JSON.stringify(r)); } catch { /* quota */ }
-    return r;
-  }
-  const getEtablissements = () => _lireRegistre().map(e => ({ id: e.id, nom: e.nom }));
   const ecoleId = () => ECOLE_ID;
-
-  /** Sélectionne l'établissement actif : recharge sa base. Aucune donnée d'un autre établissement n'est conservée en mémoire. */
-  function useEcole(id) {
-    const e = _lireRegistre().find(x => x.id === +id);
-    if (!e) throw new Error('Établissement introuvable.');
-    if (e.id === ECOLE_ID && _cache) return e.id;
-    ECOLE_ID = e.id; LS_KEY = e.cle; LS_BACKUP_KEY = e.cle + '_backup_v1';
-    FILE_NAME = e.id === 1 ? 'database.txt' : `database_${e.id}.txt`; HANDLE_KEY = e.id === 1 ? 'main' : 'main_' + e.id;
-    _cache = null; _fileHandle = null; _pendingWrite = false; clearTimeout(_writeTimer); _touch();
-    if (_session && _session.ecole_id !== e.id) _session = null;
-    try { sessionStorage.setItem(ECOLE_KEY, String(e.id)); localStorage.setItem(ECOLE_KEY, String(e.id)); } catch { /* stockage indisponible */ }
-    _emit();
-    return e.id;
-  }
-  function ecolePreferee() {
-    let id = 1; try { id = +(sessionStorage.getItem(ECOLE_KEY) || localStorage.getItem(ECOLE_KEY)) || 1; } catch { /* défaut */ }
-    return _lireRegistre().some(e => e.id === id) ? id : _lireRegistre()[0].id;
-  }
-  /** Contrôle d'accès : l'utilisateur de la session doit appartenir à l'établissement actif */
-  function accesAutorise(user) { return !!user && user.ecole_id === ECOLE_ID; }
-
-  const _slug = t => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '').slice(0, 8) || 'ecole';
-
-  /** Base vierge d'un nouvel établissement : catégories, périodes, types et règles par défaut — aucune donnée d'un autre établissement */
-  function _seedVierge(nom, admin) {
-    const now = new Date().toISOString(), y = new Date().getFullYear(), m = new Date().getMonth();
-    const d0 = m >= 8 ? y : y - 1;
-    const categories = [
-      { id: 1, nom: 'Primaire', bareme: 10, seuil: 5,  appreciations: defaultScale(10), decisions: defaultDecisions(10), bareme_valide: true },
-      { id: 2, nom: 'Collège',  bareme: 20, seuil: 10, appreciations: defaultScale(20), decisions: defaultDecisions(20), bareme_valide: false },
-      { id: 3, nom: 'Lycée',    bareme: 20, seuil: 10, appreciations: defaultScale(20), decisions: defaultDecisions(20), bareme_valide: false }
-    ];
-    const db = {
-      _version: SCHEMA_VERSION, _created: now,
-      ecole: { id: 1, nom, code_ecole: '', sigle: nom.split(/\s+/).map(w => w[0]).join('').toUpperCase().slice(0, 5), devise: '', logo: null, email: '', telephone: '', adresse: '', quartier: '', ville: '', pays: '',
-        region: '', prefecture: '', type_etablissement: 'Primaire-Collège-Lycée', ministere: '', ire: '', dce: '', dsse: '', quartier_entete: '', directeur_etudes: '', directeur_general: '',
-        passage_valideurs: ['superadmin', 'directeur'], modele: defaultModele() },
-      admins: [{ id: 1, nom: admin.nom, prenom: admin.prenom, tel: admin.tel || '', email: admin.email || '', utilisateur: admin.utilisateur, mot_de_passe: admin.mot_de_passe, role: 'superadmin', actif: 1, tentatives: 0, bloque_jusqu: null, date_creation: now }],
-      annees_scolaires: [{ id: 1, annee: `${d0}-${d0 + 1}`, date_debut: `${d0}-10-01`, date_fin: `${d0 + 1}-07-31`, statut: 'ouverte', date_creation: now }],
-      categories, periodes: defaultPeriodes(categories), types_evaluation: [...defaultTypes(1, 1), ...defaultTypes(2, 3), ...defaultTypes(3, 5)],
-      roles: rolesParDefaut(), validations_resultats: [],
-      classes: [], eleves: [], inscriptions: [], passages: [], documents_delivres: [], matieres: [], classe_matieres: [], evaluations: [], notes: [], coef_snapshots: [], journal: [], sauvegardes: []
-    };
-    return db;
-  }
-  /**
-   * Crée un établissement (réservé au super administrateur de l'établissement plateforme).
-   * data : { nom, admin: { nom, prenom, utilisateur, mot_de_passe, email } }
-   */
-  function creerEtablissement(data, user) {
-    if (!accesAutorise(user) || ECOLE_ID !== 1 || user.role !== 'superadmin') throw new Error('Action réservée au super administrateur de la plateforme.');
-    const nom = String(data.nom || '').trim(), a = data.admin || {};
-    if (nom.length < 3) throw new Error('Le nom de l\'établissement est obligatoire (3 caractères minimum).');
-    if (!a.nom?.trim() || !a.prenom?.trim() || !a.utilisateur?.trim()) throw new Error('Nom, prénom et identifiant de l\'administrateur sont obligatoires.');
-    if (String(a.mot_de_passe || '').length < 8) throw new Error('Le mot de passe doit contenir au moins 8 caractères.');
-    const reg = _lireRegistre();
-    if (reg.some(e => norm(e.nom) === norm(nom))) throw new Error('Un établissement porte déjà ce nom.');
-    const id = reg.reduce((m, e) => Math.max(m, e.id), 0) + 1;
-    const cle = `ibkschool_db_${id}_${_slug(nom)}`;
-    localStorage.setItem(cle, JSON.stringify(_seedVierge(nom, { ...a, utilisateur: a.utilisateur.trim(), nom: a.nom.trim(), prenom: a.prenom.trim() })));
-    reg.push({ id, nom, cle, cree: new Date().toISOString() });
-    localStorage.setItem(REGISTRE_KEY, JSON.stringify(reg));
-    return { id, nom };
-  }
+  /** L'application gère un seul établissement et une seule base de données. */
+  function accesAutorise(user) { return !!user && (user.ecole_id == null || +user.ecole_id === ECOLE_ID); }
 
   /* ══════════════════════════════════════════════════
      SÉQUENCES  (toujours > max(id) existant)
@@ -877,28 +996,482 @@ const DB = (() => {
      API : ÉCOLE / ANNÉES / CATÉGORIES / PÉRIODES
   ══════════════════════════════════════════════════ */
   function getEcole()        { return load().ecole; }
-  function updateEcole(data) { const db = load(); db.ecole = { ...db.ecole, ...data }; save(db); _syncNomRegistre(); return db.ecole; }
-  /** Le registre affiche le nom courant de chaque établissement (liste de connexion) */
-  function _syncNomRegistre() {
-    try {
-      const reg = _lireRegistre(), e = reg.find(x => x.id === ECOLE_ID), nom = _cache?.ecole?.nom;
-      if (e && nom && e.nom !== nom) { e.nom = nom; localStorage.setItem(REGISTRE_KEY, JSON.stringify(reg)); }
-    } catch { /* registre indisponible */ }
+  /** Identité de l'établissement : champs contrôlés (longueurs, e-mail, logo), aucune valeur imposée */
+  const CHAMPS_ECOLE_TEXTE = ['nom', 'code_ecole', 'sigle', 'email', 'telephone', 'adresse', 'quartier', 'ville', 'pays', 'region', 'prefecture', 'type_etablissement',
+    'ministere', 'ire', 'dce', 'dsse', 'quartier_entete', 'directeur_etudes', 'directeur_general', 'devise', 'slogan', 'site_web'];
+  function updateEcole(data) {
+    const db = load(), d = { ...data };
+    CHAMPS_ECOLE_TEXTE.forEach(k => { if (d[k] !== undefined) d[k] = String(d[k] ?? '').trim().slice(0, k === 'adresse' ? 200 : 120); });
+    if (d.nom !== undefined && d.nom.length < 2 && (db.ecole?.configure || d.nom)) throw new Error('Le nom de l\'établissement est obligatoire (2 caractères minimum).');
+    if (d.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(d.email)) throw new Error('Adresse e-mail de l\'établissement invalide.');
+    if (d.devise !== undefined) d.devise = d.devise.toUpperCase().slice(0, 8);
+    if (d.logo !== undefined && d.logo !== null) {
+      if (!/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/.test(String(d.logo))) throw new Error('Logo invalide : choisissez une image (PNG, JPG, GIF, WEBP ou SVG).');
+      if (String(d.logo).length > 3 * 1024 * 1024) throw new Error('Logo trop volumineux (3 Mo maximum) : réduisez l\'image.');
+    }
+    delete d.configure; delete d.id; delete d.finances;                                     // champs gérés par leurs propres fonctions
+    db.ecole = { ...db.ecole, ...d }; save(db); return db.ecole;
   }
+  /** Fin de l'assistant de configuration initiale : l'établissement doit avoir un nom */
+  function terminerConfiguration() {
+    const db = load(), e = db.ecole || {};
+    if (String(e.nom || '').trim().length < 2) throw new Error('Renseignez le nom de l\'établissement avant de terminer.');
+    e.configure = true; e.configure_le = new Date().toISOString(); save(db);
+    _tracer('ECOLE', 'UPDATE', `Configuration initiale de l'établissement « ${e.nom} » terminée`);
+    return e;
+  }
+  const etablissementConfigure = () => !!load().ecole?.configure;
 
   function getAnnees()      { return load().annees_scolaires; }
   function getAnneeActive() { return load().annees_scolaires.find(a => a.statut === 'ouverte') || null; }
   function getAnneeById(id) { return load().annees_scolaires.find(a => a.id === +id) || null; }
-  function createAnnee(data) {
+  /**
+   * Crée une année scolaire. options.reconduction = { id_annee_source, elements } reconduit la configuration d'une autre année
+   * (voir reconduireConfiguration). Création et reconduction forment UNE transaction : en cas d'erreur, rien n'est enregistré.
+   * Une année créée sans catégories reçoit la configuration par défaut (Primaire, Collège, Lycée, leurs périodes et types).
+   */
+  function createAnnee(data, options = {}) {
     const avant = load().annees_scolaires.find(a => a.statut === 'ouverte')?.id;
     const db = load();
-    if (!/^\d{4}-\d{4}$/.test(data.annee || '')) throw new Error('Format attendu : 2025-2026.');
+    const cleFournie = options.cle_licence ?? data.cle_licence;
+    data = { annee: String(data.annee || '').trim(), date_debut: data.date_debut || null, date_fin: data.date_fin || null, statut: data.statut || 'preparation' };
+    if (!/^\d{4}-\d{4}$/.test(data.annee)) throw new Error('Format attendu : 2025-2026.');
+    const [y1, y2] = data.annee.split('-').map(Number);
+    if (y2 !== y1 + 1) throw new Error('Le libellé doit couvrir deux années consécutives (ex. 2025-2026).');
+    if (!['preparation', 'ouverte', 'cloturee'].includes(data.statut)) throw new Error('Statut invalide.');
     if (db.annees_scolaires.some(a => a.annee === data.annee)) throw new Error('Cette année scolaire existe déjà.');
     if (data.date_debut && data.date_fin && data.date_fin < data.date_debut) throw new Error('La date de fin précède la date de début.');
-    if (data.statut === 'ouverte') db.annees_scolaires.forEach(a => { if (a.statut === 'ouverte') a.statut = 'cloturee'; });
-    const rec = { id: nextId(db, 'annees'), ...data, date_creation: new Date().toISOString() };
-    db.annees_scolaires.push(rec); save(db); _apresChangementAnnee(avant); return rec;
+    const cle = cleFournie;
+    let licence = null;
+    const rec = _transaction(db, () => {
+      licence = _consommerLicence(db, cle, data.annee);                // refus = aucune année créée, aucune clé consommée
+      if (data.statut === 'ouverte') db.annees_scolaires.forEach(a => { if (a.statut === 'ouverte') a.statut = 'cloturee'; });
+      const r = { id: nextId(db, 'annees'), ...data, date_creation: new Date().toISOString() };
+      db.annees_scolaires.push(r);
+      _adopterConfigDetachee(db, r.id);
+      const rc = options.reconduction;
+      if (rc && rc.id_annee_source) r.reconduction = _reconduire(db, +rc.id_annee_source, r.id, rc.elements || {});
+      _completerConfig(db, r.id, options.structure);
+      return r;
+    });
+    rec.licence = licence.n;
+    save(db); _apresChangementAnnee(avant);
+    _ecrireRegistreLicences([..._lireRegistreLicences().filter(u => u.n !== licence.n), licence]);
+    _tracer('LICENCE', 'CREATE', `Clé de licence n° ${libN(licence.n)} utilisée pour l'année ${rec.annee} (${licencesRestantes()} clé(s) restante(s))`);
+    _tracer('ANNEE', 'CREATE', `Année ${rec.annee} créée${rec.reconduction ? ` — configuration reconduite depuis ${getAnneeById(rec.reconduction.id_annee_source)?.annee} (${_resumeReconduction(rec.reconduction)})` : ''}`);
+    return rec;
   }
+
+  /* ══════════════════════════════════════════════════
+     LICENCES GEST SCHOOL : chaque nouvelle année scolaire consomme une clé.
+     • 10 clés d'origine ; seules leurs EMPREINTES (SHA-256 avec poivre, 500 itérations) figurent dans le code : une clé ne peut pas être retrouvée
+     • le compte propriétaire gère le catalogue : ajout (clé saisie ou générée), modification, désactivation, révocation, suppression
+     • une clé ne sert qu'UNE fois, pour toujours : utilisation, catalogue et archives sont enregistrés dans la base ET dans des registres globaux
+       du navigateur (conservés après une réinitialisation ou la restauration d'une ancienne sauvegarde)
+     • DÉSACTIVER = suspension réversible · RÉVOQUER = définitif, la clé reste visible · SUPPRIMER = retirée du catalogue, archivée (traçabilité)
+       et placée en liste noire : l'ancienne clé n'est plus jamais acceptée
+     • indépendant des données scolaires : supprimer une licence ne touche ni aux années, ni aux élèves, ni aux notes
+  ══════════════════════════════════════════════════ */
+  const LICENCE_POIVRE = 'LIC-601c0b7cf66c4c75ebe24ab2';
+  const LICENCE_EMPREINTES = ['c4110a79fc5b130250200a15c90fd482795eca55c9f99c20f132ad64190c8a6e', '6c397f95c3cc1ac28d225fbd1bd4d9f300a77ac3d8d2ecc6b55a99b965f76ac4', 'b6fdb4ae394c0fe8b9b6a308694a29942dcced6a451dbbd817671bd28d7fe6db', '6d33ef77d9bf0f0c3f671bf4ebf76b33f44c16028822625ba466717da8b9c3b6', '8c6d50a62d118bb89fdbc83e12faa8bd57ba463f6035e6d0b19c40fee54fea2b',
+    'ff5f45e95f29ba8423ed5f5ea67827c8652621948a155aebd40235b2901dcd51', '8e288c00804fd5f4ffe9285c86fc5b385da918253de8af6647c3401adb03a014', '0d62ef59103169c0b153a267816b75dd11b59dc6a773e71d031438db60850e71', 'eb8165a1553ed2f061636394cde133166b4a8011df4fffb3a8c29500148c8cc2', '0cf06fc9386e57150918af0711840f37d04cdb4658b985beef40cf1b8abcbfda'];
+  const LICENCE_REGISTRE = 'ibkschool_licences_utilisees';
+  const LICENCE_CATALOGUE = 'ibkschool_licences_catalogue';
+  const LICENCE_ARCHIVES = 'ibkschool_licences_archives';
+  /** Clés de démonstration acceptées UNIQUEMENT dans la page de tests isolée (stockage en mémoire) : TEST-0001 … TEST-0010 */
+  const _modeTestIsole = () => typeof window !== 'undefined' && window.__isole === true;
+  const _normCle = c => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const TEST_BASE = 1000;                                              // clés de démonstration de la page isolée : n° 1001 … 1010
+  const libN = n => n > TEST_BASE ? 'test ' + (n - TEST_BASE) : String(n);
+  const STATUTS_LICENCE = { disponible: 'Disponible', utilisee: 'Utilisée', suspendue: 'Désactivée', revoquee: 'Révoquée', expiree: 'Expirée' };
+  const _aujourdhui = () => new Date().toISOString().slice(0, 10);
+
+  /* ── registres globaux (survivent à une réinitialisation de la base) ── */
+  const _lireReg = k => { try { const r = JSON.parse(localStorage.getItem(k)); return Array.isArray(r) ? r : []; } catch { return []; } };
+  const _ecrireReg = (k, l) => { try { localStorage.setItem(k, JSON.stringify(l)); } catch { /* quota */ } };
+  const _lireRegistreLicences = () => _lireReg(LICENCE_REGISTRE);
+  const _ecrireRegistreLicences = l => _ecrireReg(LICENCE_REGISTRE, l);
+  const _lireCatalogue = () => _lireReg(LICENCE_CATALOGUE);
+  const _ecrireCatalogue = db => _ecrireReg(LICENCE_CATALOGUE, db.licences_cles || []);
+  const _ecrireArchives = db => _ecrireReg(LICENCE_ARCHIVES, db.licences_archives || []);
+
+  /** Catalogue opérationnel : 10 clés d'origine + clés ajoutées, sans les clés supprimées (archivées) */
+  function _catalogue(db) {
+    const arch = new Set((db.licences_archives || []).map(a => a.n));
+    const ov = new Map((db.licences_cles || []).map(x => [x.n, x]));
+    const base = LICENCE_EMPREINTES.map((h, i) => ({ n: i + 1, empreinte: h, origine: 'origine', statut: 'active', libelle: '', etablissement: '', expire_le: '', notes: '', ...(ov.get(i + 1) || {}) }));
+    const ajoutees = (db.licences_cles || []).filter(x => x.n > LICENCE_EMPREINTES.length).map(x => ({ origine: 'ajoutee', statut: 'active', libelle: '', etablissement: '', expire_le: '', notes: '', ...x }));
+    return [...base, ...ajoutees].filter(e => !arch.has(e.n)).sort((a, b) => a.n - b.n);
+  }
+  /** Fusion base ↔ registres : utilisations (jamais libérées), catalogue (version la plus récente) et archives (jamais oubliées) */
+  function _fusionLicences(db) {
+    db.licences = Array.isArray(db.licences) ? db.licences : [];
+    db.licences_cles = Array.isArray(db.licences_cles) ? db.licences_cles : [];
+    db.licences_archives = Array.isArray(db.licences_archives) ? db.licences_archives : [];
+    const archives = _lireReg(LICENCE_ARCHIVES);
+    archives.forEach(a => { if (!db.licences_archives.some(x => x.n === a.n)) db.licences_archives.push(a); });
+    if (db.licences_archives.length !== archives.length) _ecrireArchives(db);
+    const supprimees = new Set(db.licences_archives.map(a => a.n));
+    const reg = _lireRegistreLicences().filter(u => !supprimees.has(u.n));
+    db.licences = db.licences.filter(u => !supprimees.has(u.n));
+    reg.forEach(u => { if (!db.licences.some(x => x.n === u.n)) db.licences.push({ ...u, restauree: true }); });
+    if (db.licences.some(x => !reg.some(u => u.n === x.n)) || reg.length !== _lireRegistreLicences().length) _ecrireRegistreLicences(db.licences.map(({ restauree, ...u }) => u));
+    const cat = _lireCatalogue(); let change = false;
+    cat.forEach(r => { const i = db.licences_cles.findIndex(x => x.n === r.n);
+      if (i < 0) { db.licences_cles.push(r); change = true; }
+      else if (String(r.modifie_le || '') > String(db.licences_cles[i].modifie_le || '')) { db.licences_cles[i] = r; change = true; } });
+    if (change || db.licences_cles.length !== cat.length || db.licences_cles.some(x => !cat.some(r => r.n === x.n && r.modifie_le === x.modifie_le))) _ecrireCatalogue(db);
+  }
+  const _utilisation = (db, n) => (db.licences || []).find(x => x.n === n) || null;
+  const _cleUtilisee = (db, n) => !!_utilisation(db, n);
+  function _etatCle(db, e) {
+    if (_cleUtilisee(db, e.n)) return 'utilisee';
+    if (e.statut === 'revoquee') return 'revoquee';
+    if (e.expire_le && e.expire_le < _aujourdhui()) return 'expiree';
+    if (e.statut === 'suspendue') return 'suspendue';
+    return 'disponible';
+  }
+  /** Entrée correspondant à une clé saisie : catalogue, archives (clé supprimée) ou null */
+  function _entreeCle(db, cle) {
+    const k = _normCle(cle); if (k.length < 8 || k.length > 40) return null;
+    if (_modeTestIsole()) { const m = /^TEST(\d{4})$/.exec(k); if (m && +m[1] >= 1 && +m[1] <= 10) return { n: TEST_BASE + +m[1], empreinte: 'TEST', origine: 'test', statut: 'active' }; }
+    const h = _hashMdp(k, LICENCE_POIVRE);
+    const a = (db.licences_archives || []).find(x => x.empreinte === h);
+    if (a) return { ...a, supprimee: true };
+    return _catalogue(db).find(e => e.empreinte === h) || null;
+  }
+  const _motifRefus = (db, e) => {
+    if (e.supprimee) return 'Cette clé de licence a été supprimée : elle n\'est plus jamais acceptée.';
+    const etat = _etatCle(db, e);
+    if (etat === 'utilisee') return 'Cette clé de licence a déjà été utilisée : une clé ne sert qu\'une seule fois.';
+    if (etat === 'revoquee') return 'Cette clé de licence a été révoquée : elle n\'est plus acceptée.';
+    if (etat === 'expiree') return `Cette clé de licence a expiré le ${e.expire_le}.`;
+    if (etat === 'suspendue') return 'Cette clé de licence est désactivée : elle doit être réactivée par le compte propriétaire.';
+    return '';
+  };
+
+  /** Vérifie une clé sans la consommer (Super Administrateur) */
+  function verifierCleLicence(cle) {
+    _exigerSuperAdmin('vérifier une clé de licence');
+    const db = load(), e = _entreeCle(db, cle);
+    if (!e) return { valide: false, message: 'Clé de licence invalide.' };
+    const refus = _motifRefus(db, e), u = _utilisation(db, e.n);
+    if (refus) return { valide: false, n: e.n, utilisee: !!u, statut: e.supprimee ? 'supprimee' : _etatCle(db, e), message: `Clé n° ${libN(e.n)} : ${refus.replace(/^Cette clé de licence /, '')}${u?.annee ? ' (année ' + u.annee + ')' : ''}` };
+    return { valide: true, n: e.n, message: `Clé valide (n° ${libN(e.n)}${e.etablissement ? ', ' + e.etablissement : ''}${e.expire_le ? ', valable jusqu\'au ' + e.expire_le : ''}) : elle sera consommée à la création de la prochaine année scolaire.` };
+  }
+  /** Catalogue opérationnel (Super Administrateur) : aucune clé n'est restituée, seulement son numéro, son empreinte et son état */
+  function getLicences() {
+    _exigerSuperAdmin('consulter les licences');
+    const db = load();
+    return _catalogue(db).map(e => { const u = _utilisation(db, e.n), etat = _etatCle(db, e);
+      return { n: e.n, empreinte: e.empreinte.slice(0, 10).toUpperCase(), origine: e.origine, libelle: e.libelle || '', etablissement: e.etablissement || '', expire_le: e.expire_le || '', notes: e.notes || '',
+        statut: etat, libelle_statut: STATUTS_LICENCE[etat], utilisee: etat === 'utilisee', annee: u?.annee || '', date: u?.date || '', par: u?.par || '', ecole_nom: u?.ecole_nom || '',
+        cree_le: e.cree_le || '', modifie_le: e.modifie_le || '', modifie_par: e.par || '', revoquee_le: e.revoquee_le || '', motif_revocation: e.motif_revocation || '' }; });
+  }
+  /** Licences supprimées (archives de traçabilité) — l'ancienne clé reste en liste noire */
+  function getArchivesLicences() {
+    _exigerSuperAdmin('consulter les archives des licences');
+    return (load().licences_archives || []).map(a => ({ ...a, empreinte: String(a.empreinte || '').slice(0, 10).toUpperCase() })).sort((x, y) => String(y.supprimee_le).localeCompare(String(x.supprimee_le)));
+  }
+  const licencesRestantes = () => { const db = load(); return _catalogue(db).filter(e => _etatCle(db, e) === 'disponible').length; };
+  /** Contrôle et réservation d'une clé pour la création d'une année (appelé dans la transaction de createAnnee) */
+  function _consommerLicence(db, cle, annee) {
+    if (!String(cle || '').trim()) _refus('Clé de licence obligatoire : chaque nouvelle année scolaire nécessite une clé de licence valide (Administration → Licence).');
+    const e = _entreeCle(db, cle);
+    if (!e) _refus('Clé de licence invalide : vérifiez la saisie.');
+    const refus = _motifRefus(db, e); if (refus) _refus(refus);
+    const moi = _compteSession(db);
+    const rec = { n: e.n, empreinte: e.empreinte === 'TEST' ? 'TEST' : e.empreinte.slice(0, 10).toUpperCase(), annee, ecole: ECOLE_ID, ecole_nom: db.ecole?.nom || '', date: new Date().toISOString(), par: moi ? [moi.prenom, moi.nom].filter(Boolean).join(' ') || moi.utilisateur : 'Système' };
+    db.licences = db.licences || []; db.licences.push(rec);
+    return rec;
+  }
+
+  /* ── Gestion du catalogue — réservée au COMPTE PROPRIÉTAIRE (un établissement ne peut pas se fabriquer ses propres licences) ── */
+  function _exigerProprietaire(action) { if (!_interne && !estProprietaire()) _refus(`Seul le compte propriétaire (Super Administrateur principal) peut ${action}.`); }
+  const ALPHABET_CLE = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  function _genererCle() {
+    const b = new Uint8Array(20);
+    try { crypto.getRandomValues(b); } catch { b.forEach((_, i) => { b[i] = Math.random() * 256 | 0; }); }
+    const s = [...b].map(x => ALPHABET_CLE[x % 32]).join('');
+    return 'MKS-' + s.slice(0, 5) + '-' + s.slice(5, 10) + '-' + s.slice(10, 15) + '-' + s.slice(15, 20);
+  }
+  function _empreinteNouvelle(db, cle) {
+    const k = _normCle(cle);
+    if (k.length < 12 || k.length > 40) throw new Error('Clé invalide : 12 à 40 lettres ou chiffres (les tirets et espaces sont ignorés).');
+    if (/^TEST\d+$/.test(k)) throw new Error('Le préfixe « TEST » est réservé aux clés de démonstration.');
+    const h = _hashMdp(k, LICENCE_POIVRE);
+    if (_catalogue(db).some(e => e.empreinte === h) || (db.licences_archives || []).some(a => a.empreinte === h))
+      throw new Error('Cette clé existe déjà (ou a été supprimée) : une clé ne peut jamais être réintroduite.');
+    return h;
+  }
+  function _champsLicence(data, e = {}) {
+    const c = {};
+    if (data.libelle !== undefined) c.libelle = String(data.libelle || '').trim().slice(0, 80);
+    if (data.etablissement !== undefined) c.etablissement = String(data.etablissement || '').trim().slice(0, 120);
+    if (data.notes !== undefined) c.notes = String(data.notes || '').trim().slice(0, 300);
+    if (data.expire_le !== undefined) {
+      const d = String(data.expire_le || '').trim();
+      if (d && !/^\d{4}-\d{2}-\d{2}$/.test(d)) throw new Error('Date d\'expiration invalide (format AAAA-MM-JJ).');
+      c.expire_le = d;
+    }
+    return Object.fromEntries(Object.entries(c).filter(([k, v]) => v !== (e[k] || '')));
+  }
+  const _quiNom = db => { const m = _compteSession(db); return m ? [m.prenom, m.nom].filter(Boolean).join(' ') || m.utilisateur : 'Système'; };
+  function _majEntree(db, n, champs) {
+    const i = db.licences_cles.findIndex(x => x.n === n), base = _catalogue(db).find(e => e.n === n);
+    const rec = { ...(i >= 0 ? db.licences_cles[i] : { n, empreinte: base.empreinte, origine: base.origine, statut: base.statut, libelle: base.libelle || '' }), ...champs, modifie_le: new Date().toISOString(), par: _quiNom(db) };
+    if (i >= 0) db.licences_cles[i] = rec; else db.licences_cles.push(rec);
+    save(db); _ecrireCatalogue(db);
+    return rec;
+  }
+  const _nouveauNumero = db => Math.max(LICENCE_EMPREINTES.length, ..._catalogue(db).map(e => e.n), ...(db.licences_cles || []).map(e => e.n), ..._lireCatalogue().map(e => e.n),
+    ...(db.licences_archives || []).map(a => a.n), ..._lireReg(LICENCE_ARCHIVES).map(a => a.n), ...(db.licences || []).filter(u => u.n < TEST_BASE).map(u => u.n)) + 1;
+  /**
+   * Ajoute une clé au catalogue. data : { cle (facultative : générée si vide), libelle, etablissement, expire_le, notes }.
+   * Retourne { n, cle } : la clé en clair n'est rendue QU'UNE FOIS (seule son empreinte est enregistrée).
+   */
+  function ajouterCleLicence(data = {}) {
+    _exigerProprietaire('ajouter une clé de licence');
+    const db = load(), cle = String(data.cle || '').trim() ? String(data.cle).trim().toUpperCase() : _genererCle();
+    const empreinte = _empreinteNouvelle(db, cle), champs = _champsLicence(data);
+    const n = _nouveauNumero(db), now = new Date().toISOString();
+    db.licences_cles.push({ n, empreinte, origine: 'ajoutee', statut: 'active', libelle: '', etablissement: '', expire_le: '', notes: '', ...champs, cree_le: now, modifie_le: now, par: _quiNom(db) });
+    save(db); _ecrireCatalogue(db);
+    _tracer('LICENCE', 'CREATE', `Clé de licence n° ${n} ajoutée (empreinte ${empreinte.slice(0, 10).toUpperCase()})${champs.etablissement ? ' pour ' + champs.etablissement : ''}${champs.expire_le ? ', expire le ' + champs.expire_le : ''}`);
+    const k = _normCle(cle);
+    return { n, cle: k.length === 23 && /^MKS/.test(k) ? `MKS-${k.slice(3, 8)}-${k.slice(8, 13)}-${k.slice(13, 18)}-${k.slice(18, 23)}` : cle };
+  }
+  /**
+   * Modifie une clé : data = { libelle, etablissement, expire_le, notes, statut: 'active' | 'suspendue', cle (remplacement de la valeur) }.
+   * Clé utilisée : seuls libellé, établissement et notes restent modifiables. Clé révoquée : informations seulement.
+   */
+  function modifierCleLicence(n, data = {}) {
+    _exigerProprietaire('modifier une clé de licence');
+    const db = load(), e = _catalogue(db).find(x => x.n === +n); if (!e) throw new Error('Clé introuvable (ou supprimée).');
+    const utilisee = _cleUtilisee(db, e.n), revoquee = e.statut === 'revoquee';
+    const champs = _champsLicence(data, e), changes = Object.keys(champs).map(k => ({ libelle: 'libellé', etablissement: 'établissement', expire_le: 'expiration', notes: 'notes' })[k]);
+    if ((utilisee || revoquee) && champs.expire_le !== undefined) throw new Error(`Cette clé est ${utilisee ? 'déjà utilisée' : 'révoquée'} : sa date d'expiration ne peut plus changer.`);
+    if (data.statut !== undefined && data.statut !== e.statut) {
+      if (!['active', 'suspendue'].includes(data.statut)) throw new Error('Statut invalide : utilisez « Révoquer » ou « Supprimer » pour les autres opérations.');
+      if (utilisee) throw new Error('Cette clé est déjà utilisée : son statut ne peut plus changer.');
+      if (revoquee) throw new Error('Cette clé est révoquée : la révocation est définitive.');
+      champs.statut = data.statut; changes.push(data.statut === 'suspendue' ? 'désactivée' : 'réactivée');
+    }
+    if (data.cle !== undefined && String(data.cle).trim()) {
+      if (utilisee || revoquee) throw new Error(`Cette clé est ${utilisee ? 'déjà utilisée' : 'révoquée'} : sa valeur ne peut plus être remplacée.`);
+      champs.empreinte = _empreinteNouvelle(db, data.cle); changes.push('valeur remplacée');
+    }
+    if (!changes.length) return getLicences().find(x => x.n === e.n);
+    _majEntree(db, e.n, champs);
+    _tracer('LICENCE', 'UPDATE', `Clé de licence n° ${e.n} modifiée : ${changes.join(', ')}`);
+    return getLicences().find(x => x.n === e.n);
+  }
+  const desactiverCleLicence = n => modifierCleLicence(n, { statut: 'suspendue' });
+  const reactiverCleLicence = n => modifierCleLicence(n, { statut: 'active' });
+  /** Révocation DÉFINITIVE d'une clé non utilisée : elle reste visible (traçabilité) mais n'est plus jamais acceptée */
+  function revoquerCleLicence(n, motif) {
+    _exigerProprietaire('révoquer une clé de licence');
+    const db = load(), e = _catalogue(db).find(x => x.n === +n); if (!e) throw new Error('Clé introuvable (ou supprimée).');
+    if (_cleUtilisee(db, e.n)) throw new Error('Cette clé a déjà été utilisée : elle ne peut plus être révoquée (vous pouvez la supprimer du catalogue).');
+    if (e.statut === 'revoquee') throw new Error('Cette clé est déjà révoquée.');
+    const m = String(motif || '').trim(); if (m.length < 3) throw new Error('Indiquez le motif de la révocation.');
+    _majEntree(db, e.n, { statut: 'revoquee', revoquee_le: new Date().toISOString(), motif_revocation: m.slice(0, 200) });
+    _tracer('LICENCE', 'UPDATE', `Clé de licence n° ${e.n} révoquée définitivement — ${m}`);
+    return true;
+  }
+  /**
+   * Suppression d'une licence : retirée du catalogue opérationnel (et de l'enregistrement de son utilisation), archivée pour la traçabilité,
+   * et placée en liste noire. Les années scolaires créées avec cette clé et toutes les données scolaires sont conservées.
+   */
+  function supprimerCleLicence(n, motif) {
+    _exigerProprietaire('supprimer une clé de licence');
+    const db = load(), e = _catalogue(db).find(x => x.n === +n); if (!e) throw new Error('Clé introuvable ou déjà supprimée.');
+    const u = _utilisation(db, e.n), now = new Date().toISOString();
+    db.licences_archives.push({ n: e.n, empreinte: e.empreinte, origine: e.origine, libelle: e.libelle || '', etablissement: e.etablissement || '', expire_le: e.expire_le || '',
+      statut_avant: _etatCle(db, e), utilisation: u ? { annee: u.annee, date: u.date, par: u.par, ecole_nom: u.ecole_nom } : null, supprimee_le: now, par: _quiNom(db), motif: String(motif || '').trim().slice(0, 200) });
+    db.licences_cles = db.licences_cles.filter(x => x.n !== e.n);
+    db.licences = db.licences.filter(x => x.n !== e.n);
+    save(db); _ecrireCatalogue(db); _ecrireArchives(db);
+    _ecrireRegistreLicences(_lireRegistreLicences().filter(x => x.n !== e.n));
+    _tracer('LICENCE', 'DELETE', `Clé de licence n° ${e.n} supprimée${u ? ' (utilisée pour ' + u.annee + ' — année conservée)' : ''}${motif ? ' — ' + String(motif).trim() : ''}`);
+    return true;
+  }
+  /** Résumé pour l'écran « À propos » et le tableau de bord (aucune clé, aucun détail sensible) */
+  function etatLicence() {
+    const db = load(), cat = _catalogue(db), etats = cat.map(e => _etatCle(db, e));
+    return { total: cat.length, disponibles: etats.filter(x => x === 'disponible').length, utilisees: etats.filter(x => x === 'utilisee').length, annees_activees: (db.licences || []).length };
+  }
+
+  /* ── Transactions : les tables sont copiées avant l'opération et restaurées si une erreur survient (aucune écriture partielle) ── */
+  const TABLES_TX = ['annees_scolaires', 'categories', 'periodes', 'types_evaluation', 'classes', 'matieres', 'classe_matieres', 'reconductions', 'eleves', 'inscriptions', 'passages', 'salles', 'declarations', 'inscriptions_annulees', 'licences', 'licences_cles', 'licences_archives'];
+  function _transaction(db, fn) {
+    const avant = {}; TABLES_TX.forEach(k => { avant[k] = _copie(db[k] || []); });
+    const seq = { ...(db._seq || {}) };
+    try { return fn(); }
+    catch (e) { TABLES_TX.forEach(k => { db[k] = avant[k]; }); db._seq = seq; _touch(); throw e; }
+  }
+
+  /** Configuration détachée (après une réinitialisation) : rattachée à la première année créée */
+  function _adopterConfigDetachee(db, id_annee) {
+    const valides = new Set(db.annees_scolaires.map(a => a.id));
+    if (db.categories.some(c => c.id_annee === id_annee)) return;
+    ['categories', 'periodes', 'types_evaluation', 'matieres'].forEach(k => (db[k] || []).forEach(r => { if (!valides.has(+r.id_annee) || r.id_annee === undefined) r.id_annee = id_annee; }));
+  }
+
+  /** Garantit qu'une année est utilisable : au moins une catégorie, des périodes et les types « cours » / « composition » pour chaque catégorie */
+  /**
+   * Modèles de structure proposés à la création d'une année (choix explicite de l'utilisateur dans l'assistant) :
+   * primaire (notes /10, trimestres), collège et lycée (notes /20, semestres). structure = [] : aucune catégorie créée (configuration manuelle).
+   */
+  const MODELES_STRUCTURE = { primaire: ['Primaire', 10, 5, true], college: ['Collège', 20, 10, false], lycee: ['Lycée', 20, 10, false] };
+  function _completerConfig(db, id_annee, structure) {
+    const now = new Date().toISOString();
+    if (Array.isArray(structure)) {
+      structure.filter(k => MODELES_STRUCTURE[k]).forEach(k => { const [nom, bareme, seuil, valide] = MODELES_STRUCTURE[k];
+        if (!db.categories.some(c => c.id_annee === id_annee && norm(c.nom) === norm(nom))) db.categories.push({
+          id: nextId(db, 'categories'), id_annee, nom, bareme, seuil, appreciations: defaultScale(bareme), decisions: defaultDecisions(bareme), bareme_valide: valide }); });
+    } else if (!db.categories.some(c => c.id_annee === id_annee)) {
+      Object.values(MODELES_STRUCTURE).forEach(([nom, bareme, seuil, valide]) => db.categories.push({
+        id: nextId(db, 'categories'), id_annee, nom, bareme, seuil, appreciations: defaultScale(bareme), decisions: defaultDecisions(bareme), bareme_valide: valide }));
+    }
+    db.categories.filter(c => c.id_annee === id_annee).forEach(c => {
+      const ps = db.periodes.filter(p => p.id_annee === id_annee && (!p.categories?.length || p.categories.includes(c.id)));
+      if (!ps.length) {
+        // périodes par défaut : on rejoint celles de même nom de l'année (même découpage) avant d'en créer
+        const modeles = estPrimaire(c) ? [['1er Trimestre', '1er', 1], ['2ème Trimestre', '2ème', 2], ['3ème Trimestre', '3ème', 3]] : [['1er Semestre', '1er', 1], ['2ème Semestre', '2ème', 2]];
+        modeles.forEach(([nom, court, numero]) => {
+          const ex = db.periodes.find(p => p.id_annee === id_annee && norm(p.nom) === norm(nom) && p.categories?.length);
+          if (ex) ex.categories.push(c.id);
+          else db.periodes.push({ id: nextId(db, 'periodes'), id_annee, nom, court, numero, categories: [c.id] });
+        });
+      }
+      ['cours', 'compo'].forEach((code, k) => {
+        if (!db.types_evaluation.some(t => t.id_categorie === c.id && t.code === code))
+          db.types_evaluation.push({ id: nextId(db, 'types_evaluation'), id_annee, id_categorie: c.id, nom: code === 'cours' ? 'Moyenne de cours' : 'Composition', code, ordre: k + 1, date_creation: now });
+      });
+    });
+  }
+
+  /**
+   * RECONDUCTION de la configuration d'une année (source) vers une autre (cible).
+   * elements : { categories, periodes, types, classes, matieres, affectations } (booléens)
+   * • dépendances ajoutées automatiquement : classes / périodes / types → catégories ; affectations → classes + matières
+   * • copies INDÉPENDANTES rattachées à l'année cible (noms, codes, paramètres et relations conservés, nouveaux identifiants)
+   * • aucun doublon : un élément de même nom déjà présent dans l'année cible est réutilisé, jamais recréé (reconduction répétable)
+   * • jamais reconduits : élèves, inscriptions, notes, évaluations, compositions, bulletins, résultats, passages
+   */
+  const ELEMENTS_RECONDUCTION = ['categories', 'periodes', 'types', 'classes', 'salles', 'matieres', 'affectations'];
+  function elementsReconduction(el = {}) {
+    const e = Object.fromEntries(ELEMENTS_RECONDUCTION.map(k => [k, !!el[k]]));
+    if (e.affectations) { e.classes = true; e.matieres = true; }
+    if (e.salles) e.classes = true;
+    if (e.classes || e.periodes || e.types) e.categories = true;
+    return e;
+  }
+  function _reconduire(db, id_source, id_cible, elements) {
+    const src = db.annees_scolaires.find(a => a.id === +id_source), cible = db.annees_scolaires.find(a => a.id === +id_cible);
+    if (!src) throw new Error('Année source introuvable.');
+    if (!cible) throw new Error('Année cible introuvable.');
+    if (src.id === cible.id) throw new Error('L\'année source doit être différente de la nouvelle année.');
+    if (cible.statut === 'cloturee') throw new Error(`L'année ${cible.annee} est clôturée : reconduction impossible.`);
+    const el = elementsReconduction(elements);
+    if (!ELEMENTS_RECONDUCTION.some(k => el[k])) throw new Error('Choisissez au moins un élément à reconduire.');
+    const now = new Date().toISOString();
+    const origine = r => ({ id: r.id, id_annee: src.id, date: now, mode: 'reconduction' });
+    const issuDe = (x, r) => x.origine?.id === r.id && x.origine?.id_annee === src.id;      // déjà reconduit (même s'il a été renommé depuis)
+    const res = { id_annee_source: src.id, id_annee_cible: cible.id, elements: el, crees: {}, existants: {} };
+    ELEMENTS_RECONDUCTION.forEach(k => { res.crees[k] = 0; res.existants[k] = 0; });
+    const mCat = new Map(), mMat = new Map(), mCl = new Map();
+
+    if (el.categories) db.categories.filter(c => c.id_annee === src.id).forEach(c => {
+      const ex = db.categories.find(x => x.id_annee === cible.id && (issuDe(x, c) || norm(x.nom) === norm(c.nom)));
+      if (ex) { mCat.set(c.id, ex.id); res.existants.categories++; return; }
+      const n = { ..._copie(c), id: nextId(db, 'categories'), id_annee: cible.id, origine: origine(c) };
+      db.categories.push(n); mCat.set(c.id, n.id); res.crees.categories++;
+    });
+    if (el.periodes) db.periodes.filter(p => p.id_annee === src.id).sort((a, b) => a.numero - b.numero || a.id - b.id).forEach(p => {
+      const cats = (p.categories || []).map(id => mCat.get(id)).filter(Boolean);
+      if (p.categories?.length && !cats.length) return;
+      const ex = db.periodes.find(x => x.id_annee === cible.id && issuDe(x, p)) || db.periodes.find(x => x.id_annee === cible.id && norm(x.nom) === norm(p.nom) && (!cats.length || !x.categories?.length || x.categories.some(id => cats.includes(id))));
+      if (ex) { if (ex.categories?.length) cats.forEach(id => { if (!ex.categories.includes(id)) ex.categories.push(id); }); res.existants.periodes++; return; }
+      db.periodes.push({ ..._copie(p), id: nextId(db, 'periodes'), id_annee: cible.id, categories: cats, origine: origine(p) }); res.crees.periodes++;
+    });
+    if (el.types) db.types_evaluation.filter(t => t.id_annee === src.id).forEach(t => {
+      const idc = mCat.get(t.id_categorie); if (!idc) return;
+      const ex = db.types_evaluation.find(x => x.id_categorie === idc && (issuDe(x, t) || norm(x.nom) === norm(t.nom) || (t.code !== 'autre' && x.code === t.code)));
+      if (ex) { res.existants.types++; return; }
+      db.types_evaluation.push({ ..._copie(t), id: nextId(db, 'types_evaluation'), id_annee: cible.id, id_categorie: idc, origine: origine(t) }); res.crees.types++;
+    });
+    if (el.matieres) db.matieres.filter(m => m.id_annee === src.id).forEach(m => {
+      const ex = db.matieres.find(x => x.id_annee === cible.id && (issuDe(x, m) || norm(x.nom) === norm(m.nom)));
+      if (ex) { mMat.set(m.id, ex.id); res.existants.matieres++; return; }
+      const n = { ..._copie(m), id: nextId(db, 'matieres'), id_annee: cible.id, origine: origine(m) };
+      db.matieres.push(n); mMat.set(m.id, n.id); res.crees.matieres++;
+    });
+    if (el.classes) db.classes.filter(c => c.id_annee === src.id).forEach(c => {
+      const idc = mCat.get(c.id_categorie); if (!idc) throw new Error(`Le niveau de la classe « ${c.nom} » est introuvable.`);
+      const ex = db.classes.find(x => x.id_annee === cible.id && issuDe(x, c)) || db.classes.find(x => x.id_annee === cible.id && norm(x.nom) === norm(c.nom));
+      if (ex) {
+        if (ex.id_categorie !== idc) throw new Error(`La classe « ${c.nom} » existe déjà en ${cible.annee} avec un autre niveau : corrigez-la avant de reconduire.`);
+        mCl.set(c.id, ex.id); res.existants.classes++; return;
+      }
+      const { capacite, ...params } = _copie(c);                         // la capacité manuelle n'existe plus : l'effectif est calculé
+      const n = { ...params, id: nextId(db, 'classes'), id_annee: cible.id, id_categorie: idc, origine: origine(c) };
+      db.classes.push(n); mCl.set(c.id, n.id); res.crees.classes++;
+    });
+    if (el.salles) (db.salles || []).filter(sa => mCl.has(sa.id_classe)).forEach(sa => {
+      const idCl = mCl.get(sa.id_classe);
+      const ex = db.salles.find(x => x.id_classe === idCl && (issuDe(x, sa) || norm(x.nom) === norm(sa.nom)));
+      if (ex) { res.existants.salles++; return; }
+      db.salles.push({ id: nextId(db, 'salles'), id_annee: cible.id, id_classe: idCl, nom: sa.nom, code: _codeUnique(db, 'salles', cible.id, sa.code || _codeDepuisNom(sa.nom)),
+        statut: sa.statut || 'active', capacite: sa.capacite ?? null, date_creation: now, origine: origine(sa) });
+      res.crees.salles++;
+    });
+    if (el.affectations) db.classe_matieres.filter(cm => mCl.has(cm.id_classe)).forEach(cm => {
+      const idCl = mCl.get(cm.id_classe), idM = mMat.get(cm.id_matiere);
+      if (!idM) return;                                                  // matière d'une autre année (incohérence ancienne) : ignorée
+      if (db.classe_matieres.some(x => x.id_classe === idCl && x.id_matiere === idM)) { res.existants.affectations++; return; }
+      const cl = db.classes.find(x => x.id === idCl), cat = db.categories.find(x => x.id === cl.id_categorie);
+      db.classe_matieres.push({ id: nextId(db, 'classe_matieres'), id_classe: idCl, id_matiere: idM, coefficient: cm.coefficient, bareme: cat.bareme,
+        types_prevus: _prevus(cm.types_prevus), historique: [{ coefficient: cm.coefficient, date: now, motif: `Reconduit depuis ${src.annee}`, par: _acteur() }], origine: origine(cm) });
+      res.crees.affectations++;
+    });
+    _verifierCoherenceAnnee(db, cible.id);
+    db.reconductions.push({ id: nextId(db, 'reconductions'), ...res, date: now, par: _acteur() });
+    return res;
+  }
+  /** Contrôle d'intégrité : toutes les relations de l'année pointent vers des éléments de la même année */
+  function _verifierCoherenceAnnee(db, id_annee) {
+    const cats = new Set(db.categories.filter(c => c.id_annee === id_annee).map(c => c.id));
+    const mats = new Set(db.matieres.filter(m => m.id_annee === id_annee).map(m => m.id));
+    const classes = db.classes.filter(c => c.id_annee === id_annee), ids = new Set(classes.map(c => c.id));
+    classes.forEach(c => { if (!cats.has(c.id_categorie)) throw new Error(`Incohérence : la classe « ${c.nom} » référence un niveau d'une autre année.`); });
+    db.classe_matieres.filter(cm => ids.has(cm.id_classe)).forEach(cm => { if (!mats.has(cm.id_matiere)) throw new Error('Incohérence : une affectation référence une matière d\'une autre année.'); });
+    db.periodes.filter(p => p.id_annee === id_annee).forEach(p => { if ((p.categories || []).some(id => !cats.has(id))) throw new Error(`Incohérence : la période « ${p.nom} » référence un niveau d'une autre année.`); });
+    db.types_evaluation.filter(t => t.id_annee === id_annee).forEach(t => { if (!cats.has(t.id_categorie)) throw new Error(`Incohérence : le type « ${t.nom} » référence un niveau d'une autre année.`); });
+    (db.salles || []).filter(sa => sa.id_annee === id_annee).forEach(sa => { if (!ids.has(sa.id_classe)) throw new Error(`Incohérence : la salle « ${sa.nom} » est rattachée à une classe d'une autre année.`); });
+    const vus = new Set(); db.classe_matieres.filter(cm => ids.has(cm.id_classe)).forEach(cm => { const k = cm.id_classe + '|' + cm.id_matiere; if (vus.has(k)) throw new Error('Doublon d\'affectation détecté.'); vus.add(k); });
+  }
+  const LIB_ELEMENTS = { categories: 'catégorie(s)', periodes: 'période(s)', types: 'type(s) d\'évaluation', classes: 'classe(s)', salles: 'salle(s)', matieres: 'matière(s)', affectations: 'affectation(s)' };
+  function _resumeReconduction(r) {
+    return ELEMENTS_RECONDUCTION.filter(k => r.elements[k]).map(k => `${r.crees[k]} ${LIB_ELEMENTS[k]}${r.existants[k] ? ` (+${r.existants[k]} déjà présente(s))` : ''}`).join(', ');
+  }
+  /** Reconduit la configuration vers une année EXISTANTE (répétable sans doublon) — transaction complète */
+  function reconduireConfiguration(id_source, id_cible, elements) {
+    const db = load();
+    const res = _transaction(db, () => { const r = _reconduire(db, id_source, id_cible, elements); _completerConfig(db, +id_cible); return r; });
+    save(db);
+    _tracer('ANNEE', 'CREATE', `Reconduction ${getAnneeById(id_source)?.annee} → ${getAnneeById(id_cible)?.annee} : ${_resumeReconduction(res)}`);
+    return res;
+  }
+  /** Aperçu (lecture seule) de ce qui serait reconduit depuis une année */
+  function apercuReconduction(id_source) {
+    const db = load(), a = +id_source, classes = db.classes.filter(c => c.id_annee === a), ids = new Set(classes.map(c => c.id));
+    return { categories: db.categories.filter(c => c.id_annee === a).length, periodes: db.periodes.filter(p => p.id_annee === a).length,
+      types: db.types_evaluation.filter(t => t.id_annee === a).length, classes: classes.length, salles: (db.salles || []).filter(x => ids.has(x.id_classe)).length, matieres: db.matieres.filter(m => m.id_annee === a).length,
+      affectations: db.classe_matieres.filter(cm => ids.has(cm.id_classe)).length };
+  }
+  const getReconductions = () => (load().reconductions || []).slice().reverse();
   function updateAnnee(id, data) {
     const avant = load().annees_scolaires.find(a => a.statut === 'ouverte')?.id;
     const db = load(); const i = db.annees_scolaires.findIndex(a => a.id === +id);
@@ -910,16 +1483,36 @@ const DB = (() => {
   function deleteAnnee(id) {
     const db = load();
     if (db.classes.some(c => c.id_annee === +id)) throw new Error('Cette année contient des classes : supprimez-les d\'abord.');
-    db.annees_scolaires = db.annees_scolaires.filter(a => a.id !== +id); save(db);
+    if (db.inscriptions.some(i => i.id_annee === +id) || db.evaluations.some(e => e.id_annee === +id)) throw new Error('Cette année contient des inscriptions ou des évaluations : suppression impossible.');
+    // la configuration propre à l'année (niveaux, périodes, types, matières) disparaît avec elle ; les autres années ne sont pas touchées
+    db.annees_scolaires = db.annees_scolaires.filter(a => a.id !== +id);
+    ['categories', 'periodes', 'types_evaluation', 'matieres'].forEach(k => { db[k] = db[k].filter(r => r.id_annee !== +id); });
+    save(db);
   }
 
-  function getCategories()     { return load().categories; }
+  /* ── Année de référence d'une lecture : celle demandée, sinon l'année affichée (sélecteur de la barre du haut) ── */
+  function _anneeLue(id_annee) {
+    if (id_annee !== undefined && id_annee !== null && id_annee !== '') return +id_annee;
+    return getAnneeVue()?.id ?? null;
+  }
+  /** Lignes d'une table annuelle pour une année (null = configuration détachée, sans année valide) */
+  function _deLAnnee(liste, id_annee) {
+    if (id_annee !== null) return liste.filter(r => r.id_annee === id_annee);
+    const valides = new Set(load().annees_scolaires.map(a => a.id));
+    return liste.filter(r => !valides.has(+r.id_annee));
+  }
+
+  /** Catégories (niveaux) de l'année demandée, ou de l'année affichée par défaut */
+  function getCategories(id_annee) { return _deLAnnee(load().categories, _anneeLue(id_annee)); }
   function getCategorieById(id){ return load().categories.find(c => c.id === +id) || null; }
   function _checkCategorie(db, data, id) {
     if (!data.nom || !data.nom.trim()) throw new Error('Le nom est obligatoire.');
-    if (db.categories.some(c => norm(c.nom) === norm(data.nom) && c.id !== id)) throw new Error('Cette catégorie existe déjà.');
+    if (!db.annees_scolaires.some(a => a.id === +data.id_annee)) throw new Error('Année scolaire invalide : créez ou sélectionnez une année.');
+    if (db.categories.some(c => c.id_annee === +data.id_annee && norm(c.nom) === norm(data.nom) && c.id !== id)) throw new Error('Cette catégorie existe déjà pour cette année scolaire.');
     if (!(+data.bareme > 0)) throw new Error('Le barème doit être supérieur à 0.');
     if (!(+data.seuil > 0 && +data.seuil <= +data.bareme)) throw new Error('Le seuil de réussite doit être compris entre 0 et le barème.');
+    if (data.seuil_passage !== undefined && data.seuil_passage !== null && data.seuil_passage !== '' && !(+data.seuil_passage > 0 && +data.seuil_passage <= +data.bareme))
+      throw new Error('Le seuil de passage doit être compris entre 0 et le barème.');
     const echelle = (liste, nom, champ) => {
       if (!Array.isArray(liste) || !liste.length) throw new Error(`${nom} : au moins une ligne est requise.`);
       const mins = liste.map(x => Number(x.min));
@@ -933,17 +1526,19 @@ const DB = (() => {
     if (data.decisions) echelle(data.decisions, 'Décisions annuelles', 'decision');
   }
   function createCategorie(data) {
-    const db = load(); data = { ...data, nom: data.nom?.trim(), bareme: +data.bareme || 20 };
+    const db = load(); data = { ...data, nom: data.nom?.trim(), bareme: +data.bareme || 20, id_annee: _anneeLue(data.id_annee) };
     data.seuil = +data.seuil || data.bareme / 2;
+    _anneeModifiable(db, data.id_annee);
     _checkCategorie(db, data);
     const rec = { id: nextId(db, 'categories'), appreciations: defaultScale(data.bareme), decisions: defaultDecisions(data.bareme), bareme_valide: estPrimaire(data), ...data };
     db.categories.push(rec);
-    defaultTypes(rec.id, 0).forEach(t => db.types_evaluation.push({ ...t, id: nextId(db, 'types_evaluation') }));
+    defaultTypes(rec.id, 0).forEach(t => db.types_evaluation.push({ ...t, id: nextId(db, 'types_evaluation'), id_annee: rec.id_annee }));
     save(db); return rec;
   }
   function updateCategorie(id, data) {
     const db = load(); const i = db.categories.findIndex(c => c.id === +id); if (i < 0) return null;
-    const next = { ...db.categories[i], ...data };
+    _anneeModifiable(db, db.categories[i].id_annee);
+    const next = { ...db.categories[i], ...data, id_annee: db.categories[i].id_annee };      // une catégorie reste attachée à son année
     next.bareme = +next.bareme; next.seuil = +next.seuil;
     if (next.bareme !== db.categories[i].bareme) { if (!data.appreciations) next.appreciations = defaultScale(next.bareme); if (!data.decisions) next.decisions = defaultDecisions(next.bareme); }
     _checkCategorie(db, next, +id);
@@ -958,16 +1553,34 @@ const DB = (() => {
   }
   function deleteCategorie(id) {
     const db = load();
+    const cat = db.categories.find(c => c.id === +id); if (!cat) return;
+    _anneeModifiable(db, cat.id_annee);
     if (db.classes.some(c => c.id_categorie === +id)) throw new Error('Des classes utilisent cette catégorie.');
+    const types = new Set(db.types_evaluation.filter(t => t.id_categorie === +id).map(t => t.id));
+    if (db.evaluations.some(e => types.has(e.id_type_evaluation))) throw new Error('Des évaluations utilisent les types de cette catégorie.');
     db.categories = db.categories.filter(c => c.id !== +id);
     db.types_evaluation = db.types_evaluation.filter(t => t.id_categorie !== +id);
+    // la catégorie est retirée de ses périodes ; une période qui ne concerne plus aucune catégorie (et sans évaluation) disparaît
+    db.periodes = db.periodes.filter(p => {
+      if (!p.categories?.includes(+id)) return true;
+      p.categories = p.categories.filter(c => c !== +id);
+      return p.categories.length > 0 || db.evaluations.some(e => e.id_periode === p.id);
+    });
     save(db);
   }
 
-  /** Périodes triées ; avec id_categorie : uniquement celles applicables à cette catégorie */
-  function getPeriodes(id_categorie) {
-    const l = load().periodes.slice().sort((a, b) => a.numero - b.numero || a.id - b.id);
-    return id_categorie ? l.filter(p => !p.categories?.length || p.categories.includes(+id_categorie)) : l;
+  /**
+   * Périodes triées. Avec id_categorie : celles applicables à cette catégorie (de SON année) ;
+   * sinon : celles de l'année demandée (id_annee) ou de l'année affichée.
+   */
+  function getPeriodes(id_categorie, id_annee) {
+    const db = load();
+    let l;
+    if (id_categorie) {
+      const cat = db.categories.find(c => c.id === +id_categorie);
+      l = db.periodes.filter(p => (!cat || p.id_annee === cat.id_annee) && (!p.categories?.length || p.categories.includes(+id_categorie)));
+    } else l = _deLAnnee(db.periodes, _anneeLue(id_annee));
+    return l.slice().sort((a, b) => a.numero - b.numero || a.id - b.id);
   }
   function getPeriodeById(id) { return load().periodes.find(p => p.id === +id) || null; }
   /** Période équivalente (même numéro) applicable à la catégorie de la classe. Repli : la dernière période applicable ≤ numéro demandé. */
@@ -979,9 +1592,9 @@ const DB = (() => {
     return ps.find(x => x.numero === p.numero) || [...ps].reverse().find(x => x.numero <= p.numero) || ps[0] || null;
   }
   /** Périodes regroupées par numéro (filtres communs à plusieurs catégories) : « 1er Trimestre / 1er Semestre » */
-  function getPeriodesParNumero(id_categorie) {
+  function getPeriodesParNumero(id_categorie, id_annee) {
     const g = new Map();
-    getPeriodes(id_categorie).forEach(p => {
+    getPeriodes(id_categorie, id_annee).forEach(p => {
       const o = g.get(p.numero) || { numero: p.numero, ids: [], noms: [], courts: [] };
       o.ids.push(p.id); if (!o.noms.includes(p.nom)) o.noms.push(p.nom); if (!o.courts.includes(p.court)) o.courts.push(p.court); g.set(p.numero, o);
     });
@@ -996,23 +1609,29 @@ const DB = (() => {
   }
   function _checkPeriode(db, data, id) {
     if (!data.nom?.trim()) throw new Error('Le nom de la période est obligatoire.');
+    if (!db.annees_scolaires.some(a => a.id === +data.id_annee)) throw new Error('Année scolaire invalide.');
     if (!Array.isArray(data.categories) || !data.categories.length) throw new Error('Choisissez au moins une catégorie pour cette période.');
-    if (data.categories.some(c => !db.categories.some(x => x.id === c))) throw new Error('Catégorie invalide.');
-    if (db.periodes.some(p => p.id !== id && norm(p.nom) === norm(data.nom) && p.categories?.some(c => data.categories.includes(c)))) throw new Error('Cette période existe déjà pour cette catégorie.');
+    if (data.categories.some(c => !db.categories.some(x => x.id === c && x.id_annee === +data.id_annee))) throw new Error('Catégorie invalide pour cette année scolaire.');
+    if (db.periodes.some(p => p.id !== id && p.id_annee === +data.id_annee && norm(p.nom) === norm(data.nom) && (!p.categories?.length || p.categories.some(c => data.categories.includes(c)))))
+      throw new Error('Cette période existe déjà pour cette catégorie.');
   }
   function createPeriode(data) {
-    const db = load(); data = { nom: data.nom?.trim(), court: (data.court || '').trim(), categories: (data.categories || db.categories.map(c => c.id)).map(Number) };
+    const db = load(); const id_annee = _anneeLue(data.id_annee);
+    data = { id_annee, nom: data.nom?.trim(), court: (data.court || '').trim(), categories: (data.categories || db.categories.filter(c => c.id_annee === id_annee).map(c => c.id)).map(Number) };
+    _anneeModifiable(db, id_annee);
     _checkPeriode(db, data);
-    const voisines = db.periodes.filter(p => !p.categories?.length || p.categories.some(c => data.categories.includes(c)));
+    const voisines = db.periodes.filter(p => p.id_annee === id_annee && (!p.categories?.length || p.categories.some(c => data.categories.includes(c))));
     if (voisines.length >= 6) throw new Error('6 périodes maximum par catégorie.');
     const numero = voisines.reduce((m, p) => Math.max(m, p.numero), 0) + 1;
-    const rec = { id: nextId(db, 'periodes'), nom: data.nom, court: data.court || data.nom.split(' ')[0], numero, categories: data.categories };
+    const rec = { id: nextId(db, 'periodes'), id_annee, nom: data.nom, court: data.court || data.nom.split(' ')[0], numero, categories: data.categories };
     db.periodes.push(rec); save(db); return rec;
   }
   function updatePeriode(id, data) {
     const db = load(); const i = db.periodes.findIndex(p => p.id === +id); if (i < 0) return null;
     const cur = db.periodes[i];
-    const next = { ...cur, nom: (data.nom ?? cur.nom).trim(), court: (data.court ?? cur.court).trim(), categories: (data.categories ?? cur.categories ?? db.categories.map(c => c.id)).map(Number) };
+    _anneeModifiable(db, cur.id_annee);
+    const next = { ...cur, id_annee: cur.id_annee, nom: (data.nom ?? cur.nom).trim(), court: (data.court ?? cur.court).trim(),
+      categories: (data.categories ?? cur.categories ?? db.categories.filter(c => c.id_annee === cur.id_annee).map(c => c.id)).map(Number) };
     _checkPeriode(db, next, +id);
     const retirees = (cur.categories || []).filter(c => !next.categories.includes(c));
     if (retirees.length && db.evaluations.some(e => e.id_periode === cur.id && db.classes.some(c => c.id === e.id_classe && retirees.includes(c.id_categorie))))
@@ -1021,7 +1640,9 @@ const DB = (() => {
   }
   function deletePeriode(id) {
     const db = load();
-    if (db.periodes.length <= 1) throw new Error('Il faut au moins une période.');
+    const p = db.periodes.find(x => x.id === +id); if (!p) return;
+    _anneeModifiable(db, p.id_annee);
+    if (db.periodes.filter(x => x.id_annee === p.id_annee).length <= 1) throw new Error('Il faut au moins une période par année scolaire.');
     if (db.evaluations.some(e => e.id_periode === +id)) throw new Error('Des notes existent pour cette période : suppression impossible.');
     db.periodes = db.periodes.filter(p => p.id !== +id); save(db);
   }
@@ -1032,32 +1653,82 @@ const DB = (() => {
   function getClasses(id_annee) { const db = load(); return id_annee ? db.classes.filter(c => c.id_annee === +id_annee) : db.classes; }
   function getClasseById(id)    { return load().classes.find(c => c.id === +id) || null; }
   function getCategorieDeClasse(id_classe) { const c = getClasseById(id_classe); return c ? getCategorieById(c.id_categorie) : null; }
+  /* ── Classes : niveau scolaire (matières, coefficients, progression). Champs : nom, code, catégorie, ordre de progression, examen, statut, succession ──
+     ordre      : niveau de progression (1ère année = 1 … 12ème année = 12) ; plusieurs classes peuvent partager le même ordre
+     succession : { mode: 'auto' | 'liste' | 'fin', codes: [] }
+                  auto  = classes actives de l'ordre supérieur le plus proche ; liste = classes choisies (codes, ordre supérieur obligatoire) ;
+                  fin   = fin de cycle (aucune classe supérieure, ex. classe d'examen terminale) */
+  const STATUTS_CLASSE = ['active', 'inactive'];
+  const _codeDepuisNom = nom => norm(nom).toUpperCase().replace(/[^A-Z0-9]+/g, '').slice(0, 12) || 'C';
+  function _codeUnique(db, table, id_annee, base, idSelf) {
+    let code = String(base || 'C').toUpperCase().slice(0, 15), n = 1;
+    while (db[table].some(r => r.id !== idSelf && r.id_annee === +id_annee && String(r.code || '').toUpperCase() === code)) code = `${String(base).toUpperCase().slice(0, 12)}-${++n}`;
+    return code;
+  }
+  function _normaliserSuccession(s) {
+    const mode = ['auto', 'liste', 'fin'].includes(s?.mode) ? s.mode : 'auto';
+    const codes = mode === 'liste' ? [...new Set((s.codes || []).map(c => String(c).trim().toUpperCase()).filter(Boolean))] : [];
+    return { mode, codes };
+  }
   function _checkClasse(db, data, id) {
     if (!data.nom || !data.nom.trim()) throw new Error('Le nom de la classe est obligatoire.');
-    if (!db.categories.some(c => c.id === +data.id_categorie)) throw new Error('Catégorie invalide.');
     if (!db.annees_scolaires.some(a => a.id === +data.id_annee)) throw new Error('Année scolaire invalide.');
+    const cat = db.categories.find(c => c.id === +data.id_categorie);
+    if (!cat) throw new Error('Catégorie invalide.');
+    if (cat.id_annee !== +data.id_annee) throw new Error('Cette catégorie appartient à une autre année scolaire.');
     if (db.classes.some(c => c.id !== id && c.id_annee === +data.id_annee && norm(c.nom) === norm(data.nom)))
       throw new Error('Une classe portant ce nom existe déjà pour cette année scolaire.');
-    if (data.capacite !== null && data.capacite !== undefined && data.capacite !== '' && !(+data.capacite > 0)) throw new Error('Capacité invalide.');
+    if (!/^[A-Z0-9-]{1,15}$/.test(data.code)) throw new Error('Code de classe invalide : 1 à 15 caractères (lettres, chiffres, tiret).');
+    if (db.classes.some(c => c.id !== id && c.id_annee === +data.id_annee && String(c.code || '').toUpperCase() === data.code)) throw new Error(`Le code « ${data.code} » est déjà utilisé par une autre classe de cette année.`);
+    if (!Number.isInteger(data.ordre) || data.ordre < 1 || data.ordre > 99) throw new Error('Le numéro d\'ordre de progression doit être un entier entre 1 et 99.');
+    if (!STATUTS_CLASSE.includes(data.statut)) throw new Error('Statut de classe invalide.');
+    // succession : jamais vers une classe de même ordre ou inférieure
+    if (data.succession.mode === 'liste') {
+      if (!data.succession.codes.length) throw new Error('Choisissez au moins une classe de succession, ou le mode « fin de cycle ».');
+      data.succession.codes.forEach(code => {
+        const s = db.classes.find(c => c.id !== id && c.id_annee === +data.id_annee && String(c.code || '').toUpperCase() === code);
+        if (!s) throw new Error(`Classe de succession « ${code} » introuvable dans cette année.`);
+        if (!(s.ordre > data.ordre)) throw new Error(`Succession refusée : « ${s.nom} » (ordre ${s.ordre}) n'est pas d'un niveau supérieur à l'ordre ${data.ordre}.`);
+      });
+    }
+    // les classes qui désignent celle-ci comme successeur doivent rester d'un ordre inférieur
+    db.classes.filter(c => c.id !== id && c.id_annee === +data.id_annee && c.succession?.mode === 'liste' && c.succession.codes.includes(data.code) && !(c.ordre < data.ordre))
+      .forEach(c => { throw new Error(`« ${c.nom} » (ordre ${c.ordre}) a cette classe comme successeur : son ordre doit rester inférieur à ${data.ordre}.`); });
   }
+  function _champsClasse(db, src, cur) {
+    const d = { ...src };
+    d.nom = String(src.nom ?? cur?.nom ?? '').trim();
+    d.id_categorie = +(src.id_categorie ?? cur?.id_categorie); d.id_annee = +(src.id_annee ?? cur?.id_annee);
+    const codeSaisi = src.code !== undefined ? String(src.code).trim().toUpperCase() : (cur?.code || '');
+    d.code = codeSaisi || _codeUnique(db, 'classes', d.id_annee, _codeDepuisNom(d.nom), cur?.id);
+    d.ordre = src.ordre !== undefined && src.ordre !== '' ? Number(src.ordre) : (cur?.ordre ?? (_niveau(d.nom) || null));
+    d.examen = src.examen !== undefined ? !!src.examen : !!cur?.examen;
+    d.statut = src.statut ?? cur?.statut ?? 'active';
+    d.succession = _normaliserSuccession(src.succession ?? cur?.succession);
+    delete d.capacite; delete d.salle;
+    return d;
+  }
+  /** L'effectif n'est pas saisi : il est calculé à partir des inscriptions actives (getEffectif). Les capacités éventuelles sont celles des SALLES. */
   function createClasse(data) {
-    const db = load(); data = { ...data, nom: data.nom?.trim(), id_categorie: +data.id_categorie, id_annee: +data.id_annee };
-    _anneeModifiable(db, data.id_annee);
-    _checkClasse(db, data);
-    const rec = { id: nextId(db, 'classes'), ...data }; db.classes.push(rec); save(db); return rec;
+    const db = load();
+    const d = _champsClasse(db, data, null);
+    _anneeModifiable(db, d.id_annee);
+    _checkClasse(db, d);
+    const rec = { id: nextId(db, 'classes'), ...d }; db.classes.push(rec); save(db); return rec;
   }
   function updateClasse(id, data) {
     const db = load(); const i = db.classes.findIndex(c => c.id === +id); if (i < 0) return null;
-    const next = { ...db.classes[i], ...data, nom: (data.nom ?? db.classes[i].nom).trim() };
-    next.id_categorie = +next.id_categorie; next.id_annee = +next.id_annee;
-    _anneeModifiable(db, db.classes[i].id_annee);
+    const cur = db.classes[i];
+    const next = { ...cur, ..._champsClasse(db, data, cur) };
+    _anneeModifiable(db, cur.id_annee);
     _checkClasse(db, next, +id);
-    const nb = db.inscriptions.filter(x => x.id_classe === +id && x.id_annee === next.id_annee).length;
-    if (next.capacite && nb > +next.capacite) throw new Error(`La classe compte déjà ${nb} élèves : capacité insuffisante.`);
     const hasNotes = db.evaluations.some(e => e.id_classe === +id && db.notes.some(n => n.id_evaluation === e.id));
-    if ((next.id_categorie !== db.classes[i].id_categorie || next.id_annee !== db.classes[i].id_annee) && (hasNotes || db.inscriptions.some(x => x.id_classe === +id)))
+    if ((next.id_categorie !== cur.id_categorie || next.id_annee !== cur.id_annee) && (hasNotes || db.inscriptions.some(x => x.id_classe === +id)))
       throw new Error('Le niveau et l\'année ne peuvent plus changer : la classe contient des élèves ou des notes.');
-    if (next.id_categorie !== db.classes[i].id_categorie) {
+    if (next.statut === 'inactive' && cur.statut !== 'inactive' && db.inscriptions.some(x => x.id_classe === +id && _inscActive(x, db)))
+      throw new Error('Cette classe contient des élèves inscrits : elle ne peut pas être désactivée.');
+    if (next.code !== cur.code) db.classes.forEach(c => { if (c.id_annee === cur.id_annee && c.succession?.mode === 'liste') c.succession.codes = c.succession.codes.map(k => k === cur.code ? next.code : k); });
+    if (next.id_categorie !== cur.id_categorie) {
       const cat = db.categories.find(c => c.id === next.id_categorie);
       db.classe_matieres.forEach(cm => { if (cm.id_classe === +id) cm.bareme = cat.bareme; });
     }
@@ -1065,13 +1736,133 @@ const DB = (() => {
   }
   function deleteClasse(id) {
     const db = load();
-    _anneeModifiable(db, db.classes.find(c => c.id === +id)?.id_annee);
+    const cl = db.classes.find(c => c.id === +id);
+    _anneeModifiable(db, cl?.id_annee);
     if (db.inscriptions.some(i => i.id_classe === +id)) throw new Error('Cette classe contient des inscriptions : transférez ou supprimez-les d\'abord.');
     if (db.evaluations.some(e => e.id_classe === +id && db.notes.some(n => n.id_evaluation === e.id))) throw new Error('Cette classe contient des notes.');
+    const pred = db.classes.find(c => c.id !== +id && c.id_annee === cl?.id_annee && c.succession?.mode === 'liste' && c.succession.codes.includes(cl.code));
+    if (pred) throw new Error(`« ${pred.nom} » utilise cette classe comme successeur : modifiez sa succession d'abord.`);
     const evIds = new Set(db.evaluations.filter(e => e.id_classe === +id).map(e => e.id));
     db.evaluations = db.evaluations.filter(e => !evIds.has(e.id));
     db.classe_matieres = db.classe_matieres.filter(cm => cm.id_classe !== +id);
+    db.salles = db.salles.filter(s => s.id_classe !== +id);
     db.classes = db.classes.filter(c => c.id !== +id); save(db);
+  }
+
+  /* ── Succession : classes autorisées dans l'année cible ── */
+  const _trierClasses = (db, l) => l.slice().sort((a, b) => (a.ordre || 0) - (b.ordre || 0) || a.nom.localeCompare(b.nom, 'fr', { numeric: true }));
+  /** Classes supérieures autorisées pour cl dans l'année cible : { mode, fin_cycle, classes, message } — jamais une classe de même ordre ou inférieure */
+  function _successeurs(db, cl, id_annee_cible) {
+    const an = db.annees_scolaires.find(a => a.id === +id_annee_cible), lib = an?.annee || '';
+    const cand = db.classes.filter(c => c.id_annee === +id_annee_cible && c.statut !== 'inactive' && (c.ordre || 0) > (cl.ordre || 0));
+    const s = _normaliserSuccession(cl.succession);
+    if (s.mode === 'fin') return { mode: 'fin', fin_cycle: true, classes: [], message: `${cl.nom} est configurée comme fin de cycle : aucune classe supérieure.` };
+    if (s.mode === 'liste') {
+      const l = _trierClasses(db, cand.filter(c => s.codes.includes(String(c.code).toUpperCase())));
+      return { mode: 'liste', fin_cycle: false, classes: l, message: l.length ? '' : `Les classes de succession de ${cl.nom} (${s.codes.join(', ')}) n'existent pas (ou sont inactives) en ${lib}. Un administrateur doit configurer la succession (Paramétrage → Classes et niveaux).` };
+    }
+    if (!cand.length) return { mode: 'auto', fin_cycle: false, classes: [], message: `Aucune classe d'ordre supérieur à ${cl.ordre} n'existe en ${lib}. Un administrateur doit configurer la succession de ${cl.nom} (classe suivante ou fin de cycle) dans Paramétrage → Classes et niveaux.` };
+    const min = Math.min(...cand.map(c => c.ordre));
+    return { mode: 'auto', fin_cycle: false, classes: _trierClasses(db, cand.filter(c => c.ordre === min)), message: '' };
+  }
+  /** Classes autorisées pour un redoublement : la même classe (même code), puis les classes actives de même ordre et de même catégorie */
+  function _memeNiveau(db, cl, id_annee_cible) {
+    const nomCat = c => norm(db.categories.find(x => x.id === c.id_categorie)?.nom);
+    const cand = db.classes.filter(c => c.id_annee === +id_annee_cible && c.statut !== 'inactive');
+    const exact = cand.filter(c => String(c.code || '').toUpperCase() === String(cl.code || '').toUpperCase() || (!c.code && norm(c.nom) === norm(cl.nom)));
+    return [...exact, ..._trierClasses(db, cand.filter(c => !exact.includes(c) && c.ordre === cl.ordre && nomCat(c) === nomCat(cl)))];
+  }
+  function classesSuivantes(id_classe, id_annee_cible) { const db = load(), cl = db.classes.find(c => c.id === +id_classe); return cl ? _successeurs(db, cl, id_annee_cible ?? cl.id_annee) : null; }
+  function classesMemeNiveau(id_classe, id_annee_cible) { const db = load(), cl = db.classes.find(c => c.id === +id_classe); return cl ? _memeNiveau(db, cl, id_annee_cible ?? cl.id_annee) : []; }
+
+  /* ══════════════════════════════════════════════════
+     API : SALLES — subdivisions d'une classe (niveau) pour répartir les élèves
+     • matières, coefficients, évaluations et notes restent attachés à la CLASSE (aucune duplication par salle)
+     • une inscription peut être rattachée à une salle (id_salle) ; si la classe a des salles actives, le choix est obligatoire
+     • capacité facultative : si elle est définie, elle est vérifiée à chaque inscription / changement de salle
+     • changements de salle conservés dans l'historique de l'inscription
+  ══════════════════════════════════════════════════ */
+  function getSalles(f = {}) {
+    let l = load().salles || [];
+    if (f.id_annee)  l = l.filter(s => s.id_annee === +f.id_annee);
+    if (f.id_classe) l = l.filter(s => s.id_classe === +f.id_classe);
+    if (f.actives)   l = l.filter(s => s.statut !== 'inactive');
+    return l.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr', { numeric: true }));
+  }
+  function getSalleById(id) { return (load().salles || []).find(s => s.id === +id) || null; }
+  const _occupation = (db, id_salle, sauf) => db.inscriptions.filter(i => i.id_salle === +id_salle && i.id !== sauf && _inscActive(i, db)).length;
+  function getEffectifSalle(id_salle) { const db = load(); return _occupation(db, id_salle); }
+  function _checkSalle(db, d, id) {
+    if (!d.nom) throw new Error('Le nom de la salle est obligatoire.');
+    const cl = db.classes.find(c => c.id === +d.id_classe); if (!cl) throw new Error('Classe introuvable.');
+    if (cl.id_annee !== +d.id_annee) throw new Error('La salle doit appartenir à une classe de la même année scolaire.');
+    if (db.salles.some(s => s.id !== id && s.id_classe === cl.id && norm(s.nom) === norm(d.nom))) throw new Error(`La salle « ${d.nom} » existe déjà pour ${cl.nom}.`);
+    if (!/^[A-Z0-9-]{1,15}$/.test(d.code)) throw new Error('Code de salle invalide : 1 à 15 caractères (lettres, chiffres, tiret).');
+    if (db.salles.some(s => s.id !== id && s.id_annee === +d.id_annee && String(s.code).toUpperCase() === d.code)) throw new Error(`Le code de salle « ${d.code} » est déjà utilisé cette année.`);
+    if (!STATUTS_CLASSE.includes(d.statut)) throw new Error('Statut de salle invalide.');
+    if (d.capacite !== null && !(Number.isInteger(d.capacite) && d.capacite >= 1 && d.capacite <= 500)) throw new Error('Capacité invalide (entier de 1 à 500, ou vide).');
+    return cl;
+  }
+  function _champsSalle(db, src, cur) {
+    const id_classe = +(src.id_classe ?? cur?.id_classe), cl = db.classes.find(c => c.id === id_classe);
+    const nom = String(src.nom ?? cur?.nom ?? '').trim();
+    const cap = src.capacite !== undefined ? (src.capacite === '' || src.capacite === null ? null : Number(src.capacite)) : (cur?.capacite ?? null);
+    const codeSaisi = src.code !== undefined ? String(src.code).trim().toUpperCase() : (cur?.code || '');
+    return { id_classe, id_annee: cl?.id_annee, nom, code: codeSaisi || _codeUnique(db, 'salles', cl?.id_annee, _codeDepuisNom(nom), cur?.id), statut: src.statut ?? cur?.statut ?? 'active', capacite: cap };
+  }
+  function createSalle(data) {
+    const db = load(), d = _champsSalle(db, data, null);
+    _anneeModifiable(db, d.id_annee); _checkSalle(db, d);
+    const rec = { id: nextId(db, 'salles'), ...d, date_creation: new Date().toISOString() };
+    db.salles.push(rec); save(db);
+    _tracer('SALLES', 'CREATE', `Salle « ${rec.nom} » créée (${db.classes.find(c => c.id === rec.id_classe)?.nom})`);
+    return rec;
+  }
+  function updateSalle(id, data) {
+    const db = load(), cur = db.salles.find(s => s.id === +id); if (!cur) throw new Error('Salle introuvable.');
+    const d = _champsSalle(db, data, cur);
+    _anneeModifiable(db, cur.id_annee); _checkSalle(db, d, cur.id);
+    if (d.id_classe !== cur.id_classe && db.inscriptions.some(i => i.id_salle === cur.id)) throw new Error('Des élèves sont (ou ont été) affectés à cette salle : elle ne peut pas changer de classe.');
+    const occ = _occupation(db, cur.id);
+    if (d.statut === 'inactive' && cur.statut !== 'inactive' && occ) throw new Error(`La salle contient ${occ} élève(s) : changez-les de salle avant de la désactiver.`);
+    if (d.capacite !== null && occ > d.capacite) throw new Error(`La salle contient déjà ${occ} élève(s) : capacité insuffisante.`);
+    Object.assign(cur, d); save(db);
+    _tracer('SALLES', 'UPDATE', `Salle « ${cur.nom} » modifiée${d.statut === 'inactive' ? ' (désactivée)' : ''}`);
+    return cur;
+  }
+  function supprimerSalle(id) {
+    const db = load(), s = db.salles.find(x => x.id === +id); if (!s) throw new Error('Salle introuvable.');
+    _anneeModifiable(db, s.id_annee);
+    if (db.inscriptions.some(i => i.id_salle === s.id || (i.historique_salles || []).some(h => h.id_salle_avant === s.id || h.id_salle_apres === s.id)))
+      throw new Error('Cette salle figure dans l\'historique d\'élèves : désactivez-la plutôt que de la supprimer.');
+    db.salles = db.salles.filter(x => x.id !== s.id); save(db);
+    _tracer('SALLES', 'DELETE', `Salle « ${s.nom} » supprimée`);
+  }
+  /** Contrôle du choix de salle pour une inscription dans une classe (obligatoire si la classe a des salles actives ; capacité) */
+  function _verifierSalle(db, classe, id_salle, id_inscription) {
+    const actives = db.salles.filter(s => s.id_classe === classe.id && s.statut !== 'inactive');
+    if (id_salle === undefined || id_salle === null || id_salle === '') {
+      if (actives.length) throw new Error(`Choisissez la salle de ${classe.nom} (${actives.map(s => s.nom).join(', ')}).`);
+      return null;
+    }
+    const s = db.salles.find(x => x.id === +id_salle);
+    if (!s || s.id_classe !== classe.id) throw new Error('Cette salle n\'appartient pas à la classe choisie.');
+    if (s.statut === 'inactive') throw new Error(`La salle « ${s.nom} » est désactivée.`);
+    if (s.capacite && _occupation(db, s.id, id_inscription) >= s.capacite) throw new Error(`La salle « ${s.nom} » est complète (capacité ${s.capacite}).`);
+    return s.id;
+  }
+  /** Change un élève de salle dans sa classe (même année) ; l'ancienne salle est conservée dans l'historique de l'inscription */
+  function changerSalle(id_inscription, id_salle, motif) {
+    const db = load(), ins = db.inscriptions.find(i => i.id === +id_inscription); if (!ins) throw new Error('Inscription introuvable.');
+    _anneeModifiable(db, ins.id_annee);
+    const cl = db.classes.find(c => c.id === ins.id_classe);
+    const nouv = _verifierSalle(db, cl, id_salle, ins.id);
+    if (nouv === (ins.id_salle ?? null)) return ins;
+    (ins.historique_salles = ins.historique_salles || []).push({ id_salle_avant: ins.id_salle ?? null, id_salle_apres: nouv, date: new Date().toISOString(), par: _acteur(), motif: String(motif || '').trim().slice(0, 200) });
+    ins.id_salle = nouv; save(db);
+    const e = db.eleves.find(x => x.id === ins.id_eleve);
+    _tracer('SALLES', 'UPDATE', `${e?.prenom} ${e?.nom} : salle ${db.salles.find(s => s.id === nouv)?.nom || '—'} (${cl.nom})`);
+    return ins;
   }
 
   /* ══════════════════════════════════════════════════
@@ -1090,8 +1881,9 @@ const DB = (() => {
       throw new Error('Un élève identique (même nom, prénom, sexe et date de naissance) existe déjà.');
     if (data.date_naissance && data.date_naissance > new Date().toISOString().slice(0, 10)) throw new Error('La date de naissance est dans le futur.');
   }
-  function createEleve(data) {
-    const db = load();
+  function createEleve(data) { const db = load(); const rec = _creerEleve(db, data); save(db); return rec; }
+  /** Crée le dossier élève sans enregistrer (utilisable dans une transaction) */
+  function _creerEleve(db, data) {
     data = { ...data, prenom: data.prenom?.trim(), nom: data.nom?.trim() };
     const annee = getAnneeActive();
     const yr = annee ? annee.annee.split('-')[0] : new Date().getFullYear();
@@ -1100,7 +1892,7 @@ const DB = (() => {
     if (!matricule) { const pref = String(db.ecole?.sigle || 'ECO').replace(/\s+/g, ''); do { matricule = `${pref}-${yr}-${String(seq).padStart(3, '0')}`; seq++; } while (db.eleves.some(e => norm(e.matricule) === norm(matricule))); }
     _checkEleve(db, { ...data, matricule });
     const rec = { id: nextId(db, 'eleves'), photo: null, ...data, matricule, actif: 1, date_creation: new Date().toISOString() };
-    db.eleves.push(rec); save(db); return rec;
+    db.eleves.push(rec); return rec;
   }
   function updateEleve(id, data) {
     const db = load(); const i = db.eleves.findIndex(e => e.id === +id); if (i < 0) return null;
@@ -1119,6 +1911,7 @@ const DB = (() => {
     let l = load().inscriptions;
     if (f.id_annee)  l = l.filter(i => i.id_annee === +f.id_annee);
     if (f.id_classe) l = l.filter(i => i.id_classe === +f.id_classe);
+    if (f.id_salle !== undefined && f.id_salle !== null && f.id_salle !== '') l = l.filter(i => f.id_salle === 'aucune' ? !i.id_salle : i.id_salle === +f.id_salle);
     if (f.id_eleve)  l = l.filter(i => i.id_eleve === +f.id_eleve);
     if (f.statut)    l = l.filter(i => i.statut === f.statut);
     return l;
@@ -1127,46 +1920,111 @@ const DB = (() => {
   function getInscriptionEleve(id_e, id_a){ return load().inscriptions.find(i => i.id_eleve === +id_e && i.id_annee === +id_a) || null; }
   const _inscActive = (i, db) => i.statut !== 'abandon' && i.statut !== 'transfere' && db.eleves.find(e => e.id === i.id_eleve)?.actif === 1;
 
+  /** Nombre d'élèves effectivement inscrits (inscriptions actives, un élève compté une seule fois) — remplace la capacité manuelle */
+  function getNbInscrits(id_classe, id_annee, id_salle) {
+    const cl = getClasseById(id_classe); if (!cl) return 0;
+    return new Set(getEffectif(cl.id, id_annee ?? cl.id_annee, id_salle).map(x => x.eleve?.id)).size;
+  }
   /** Élèves d'une classe (inscriptions actives), triés par nom — source unique pour notes, bulletins, rapports */
-  function getEffectif(id_classe, id_annee) {
-    return memo(`effectif|${id_classe}|${id_annee}`, () => {
+  /** id_salle (facultatif) : uniquement les élèves de cette salle (« aucune » : élèves sans salle) */
+  function getEffectif(id_classe, id_annee, id_salle) {
+    const tous = memo(`effectif|${id_classe}|${id_annee}`, () => {
       const db = load();
-      const idx = new Map(db.eleves.map(e => [e.id, e]));
+      const idx = new Map(db.eleves.map(e => [e.id, e])), salles = new Map((db.salles || []).map(x => [x.id, x]));
       return db.inscriptions
         .filter(i => i.id_classe === +id_classe && i.id_annee === +id_annee && _inscActive(i, db))
-        .map(i => ({ inscription: i, eleve: idx.get(i.id_eleve) }))
+        .map(i => ({ inscription: i, eleve: idx.get(i.id_eleve), salle: salles.get(i.id_salle) || null }))
         .sort((a, b) => (a.eleve.nom + ' ' + a.eleve.prenom).localeCompare(b.eleve.nom + ' ' + b.eleve.prenom, 'fr'));
     });
+    if (id_salle === undefined || id_salle === null || id_salle === '') return tous;
+    return tous.filter(x => id_salle === 'aucune' ? !x.inscription.id_salle : x.inscription.id_salle === +id_salle);
   }
 
+  /**
+   * PREMIÈRE inscription d'un élève dans l'établissement (Scolarité → Inscriptions, fiche élève, import).
+   * Un élève déjà scolarisé ici une année précédente doit passer par Scolarité → Réinscription (règles de succession,
+   * décision, déclaration obligatoire en cas de retour) : cette voie ne permet pas de les contourner.
+   */
   function createInscription(data) {
     const db = load();
     const eleve = db.eleves.find(e => e.id === +data.id_eleve);
     const classe = db.classes.find(c => c.id === +data.id_classe);
     if (!eleve) throw new Error('Élève introuvable.');
     if (!classe) throw new Error('Classe introuvable.');
-    _anneeModifiable(db, classe.id_annee);
     if (classe.id_annee !== +data.id_annee) throw new Error('Cette classe n\'appartient pas à l\'année scolaire choisie.');
-    if (db.inscriptions.some(i => i.id_eleve === +data.id_eleve && i.id_annee === +data.id_annee)) throw new Error('Cet élève est déjà inscrit pour cette année scolaire.');
-    const nb = db.inscriptions.filter(i => i.id_classe === classe.id && i.id_annee === classe.id_annee && _inscActive(i, db)).length;
-    if (classe.capacite && nb >= classe.capacite) throw new Error(`La classe ${classe.nom} est complète (${classe.capacite} places).`);
-    const rec = { id: nextId(db, 'inscriptions'), id_eleve: eleve.id, id_annee: +data.id_annee, id_classe: classe.id,
-      date_inscription: new Date().toISOString(), statut: data.statut || 'inscrit' };
-    db.inscriptions.push(rec); save(db); return rec;
+    const cible = db.annees_scolaires.find(a => a.id === +data.id_annee);
+    const anterieure = db.inscriptions.find(i => i.id_eleve === eleve.id && _millesime(db.annees_scolaires.find(a => a.id === i.id_annee)) < _millesime(cible));
+    if (anterieure) _refus(`${eleve.prenom} ${eleve.nom} a déjà été scolarisé(e) dans l'établissement (${db.annees_scolaires.find(a => a.id === anterieure.id_annee)?.annee}) : utilisez Scolarité → Réinscription.`);
+    const rec = _nouvelleInscription(db, eleve.id, +data.id_annee, classe.id, data.id_salle);
+    if (data.statut) rec.statut = data.statut;
+    save(db); return rec;
   }
+  const STATUTS_INSCRIPTION = ['inscrit', 'transfere', 'termine', 'abandon'];
   function updateInscription(id, data) {
     const db = load(); const i = db.inscriptions.findIndex(x => x.id === +id); if (i < 0) return null;
     const cur = db.inscriptions[i];
     _anneeModifiable(db, cur.id_annee);
+    if (data.statut !== undefined && !STATUTS_INSCRIPTION.includes(data.statut)) throw new Error('Statut d\'inscription invalide.');
+    if (data.id_eleve !== undefined && +data.id_eleve !== cur.id_eleve) throw new Error('L\'élève d\'une inscription ne peut pas changer.');
+    const motif = String(data.motif ?? data.motif_salle ?? '').trim();
+    const changeClasse = data.id_classe && +data.id_classe !== cur.id_classe, changeStatut = data.statut !== undefined && data.statut !== cur.statut;
+    if ((changeClasse || changeStatut) && motif.length < 3) throw new Error('Indiquez le motif de la modification (classe ou statut) : il est conservé dans l\'historique de l\'inscription.');
+    const { motif: _m, ...donnees } = data;
+    const next = { ...cur, ...donnees };
     if (data.id_classe && +data.id_classe !== cur.id_classe) {
       const cl = db.classes.find(c => c.id === +data.id_classe);
       if (!cl || cl.id_annee !== cur.id_annee) throw new Error('Classe invalide pour cette année.');
       if (db.notes.some(n => n.id_inscription === cur.id)) throw new Error('Cet élève a déjà des notes dans sa classe : changement de classe impossible.');
-      const nb = db.inscriptions.filter(x => x.id_classe === cl.id && x.id_annee === cl.id_annee && _inscActive(x, db)).length;
-      if (cl.capacite && nb >= cl.capacite) throw new Error(`La classe ${cl.nom} est complète.`);
+      next.id_classe = cl.id; next.id_salle = _verifierSalle(db, cl, data.id_salle, cur.id);
+    } else if (data.id_salle !== undefined && (data.id_salle || null) !== (cur.id_salle ?? null)) {
+      next.id_salle = _verifierSalle(db, db.classes.find(c => c.id === cur.id_classe), data.id_salle, cur.id);
     }
-    db.inscriptions[i] = { ...cur, ...data }; save(db); return db.inscriptions[i];
+    if (data.id_annee !== undefined && +data.id_annee !== cur.id_annee) throw new Error('L\'année d\'une inscription ne peut pas changer : créez une inscription pour l\'autre année.');
+    if ((next.id_salle ?? null) !== (cur.id_salle ?? null))             // l'ancienne salle reste dans l'historique de l'inscription
+      next.historique_salles = [...(cur.historique_salles || []), { id_salle_avant: cur.id_salle ?? null, id_salle_apres: next.id_salle ?? null, date: new Date().toISOString(), par: _acteur(), motif: motif.slice(0, 200) }];
+    delete next.motif_salle;
+    const avant = { id_classe: cur.id_classe, id_salle: cur.id_salle ?? null, statut: cur.statut }, apres = { id_classe: next.id_classe, id_salle: next.id_salle ?? null, statut: next.statut };
+    const change = Object.keys(avant).some(k => avant[k] !== apres[k]);
+    if (change) next.historique_modifications = [...(cur.historique_modifications || []), { date: new Date().toISOString(), par: _acteur(), avant, apres, motif: motif.slice(0, 300) }];
+    db.inscriptions[i] = next; save(db);
+    if (change) {
+      const nom = id => db.classes.find(c => c.id === id)?.nom || '?', sal = id => id ? ' — ' + (db.salles.find(x => x.id === id)?.nom || '?') : '';
+      const e = db.eleves.find(x => x.id === cur.id_eleve);
+      _tracer('INSCRIPTION', 'UPDATE', `${e?.prenom || ''} ${e?.nom || ''} : ${nom(avant.id_classe)}${sal(avant.id_salle)} (${avant.statut}) → ${nom(apres.id_classe)}${sal(apres.id_salle)} (${apres.statut})${motif ? ' — motif : ' + motif : ''}`);
+    }
+    return db.inscriptions[i];
   }
+
+  /**
+   * Annulation d'une inscription saisie par erreur : jamais une suppression silencieuse.
+   * L'inscription est archivée (inscriptions_annulees, avec motif, date et auteur) ; la décision de réinscription qui l'avait créée est marquée
+   * « annulée » et l'inscription d'origine retrouve son statut. Refusée si des notes, des absences ou une décision ultérieure en dépendent.
+   */
+  function annulerInscription(id, motif) {
+    const db = load(), ins = db.inscriptions.find(x => x.id === +id);
+    if (!ins) throw new Error('Inscription introuvable.');
+    _anneeModifiable(db, ins.id_annee);
+    const m = String(motif || '').trim(); if (m.length < 5) throw new Error('Le motif de l\'annulation est obligatoire (5 caractères minimum).');
+    if (db.notes.some(n => n.id_inscription === ins.id)) throw new Error('Des notes sont enregistrées pour cette inscription : annulation impossible (utilisez le statut « abandon » ou « transféré »).');
+    if (ins.absences && Object.keys(ins.absences).length) throw new Error('Des absences sont enregistrées pour cette inscription : annulation impossible.');
+    if (db.passages.some(p => p.statut === 'valide' && p.id_inscription_precedente === ins.id)) throw new Error('Une décision de passage a déjà été prise à partir de cette inscription : annulez d\'abord la réinscription suivante.');
+    const qui = _acteur(), now = new Date().toISOString();
+    _transaction(db, () => {
+      db.passages.filter(p => p.statut === 'valide' && p.id_inscription_suivante === ins.id).forEach(p => {
+        Object.assign(p, { statut: 'annule', motif_refus: 'Inscription annulée : ' + m, annule_par: qui, date_annulation: now });
+        (db.declarations || []).filter(d => d.id_passage === p.id && d.statut === 'valide').forEach(d => Object.assign(d, { statut: 'annulee', annulee_le: now, motif_annulation: m }));
+        const src = db.inscriptions.find(x => x.id === p.id_inscription_precedente);
+        if (src && src.statut === 'termine' && !src.sortie) src.statut = 'inscrit';
+      });
+      db.inscriptions_annulees.push({ ...ins, annulee_le: now, annulee_par: qui, motif_annulation: m });
+      db.inscriptions = db.inscriptions.filter(x => x.id !== ins.id);
+    });
+    save(db);
+    const e = db.eleves.find(x => x.id === ins.id_eleve), an = db.annees_scolaires.find(a => a.id === ins.id_annee);
+    _tracer('INSCRIPTION', 'DELETE', `Annulation de l'inscription ${e?.prenom || ''} ${e?.nom || ''} (${an?.annee || ''}, ${db.classes.find(c => c.id === ins.id_classe)?.nom || '?'}) — motif : ${m}`);
+    return true;
+  }
+  const getInscriptionsAnnulees = id_eleve => (load().inscriptions_annulees || []).filter(x => !id_eleve || x.id_eleve === +id_eleve);
 
   /* ══════════════════════════════════════════════════
      API : PASSAGES (propositions automatiques → approbation → inscription de destination)
@@ -1200,124 +2058,24 @@ const DB = (() => {
    * Classe de destination dans l'année cible : même niveau (redoublement) ou niveau + 1 (passage).
    * Retourne { classe, fin_cycle } — classe = null si introuvable (à choisir manuellement).
    */
+  /** Classe de destination (compatibilité) : déterminée par les règles de succession — { classe, fin_cycle } */
   function classeSuivante(classe, id_annee_dest, redoublement = false) {
-    const db = load(), n = _niveau(classe.nom);
-    const cands = db.classes.filter(c => c.id_annee === +id_annee_dest);
-    if (n === null) return { classe: null, fin_cycle: false };
-    const cible = n + (redoublement ? 0 : 1);
-    const meme = cands.filter(c => _niveau(c.nom) === cible);
-    if (!meme.length) {
-      const maxN = Math.max(0, ...db.classes.filter(c => c.id_annee === classe.id_annee).map(c => _niveau(c.nom) || 0));
-      return { classe: null, fin_cycle: !redoublement && n >= maxN };
-    }
-    const effectif = c => db.inscriptions.filter(i => i.id_classe === c.id && _inscActive(i, db)).length;
-    const pick = meme.find(c => _gabarit(c.nom) === _gabarit(classe.nom) && (c.salle || '') === (classe.salle || '')) || meme.find(c => (c.salle || '') === (classe.salle || ''))
-      || meme.slice().sort((p, q) => effectif(p) - effectif(q))[0];
-    return { classe: pick, fin_cycle: false };
+    const db = load();
+    if (redoublement) return { classe: _memeNiveau(db, classe, id_annee_dest)[0] || null, fin_cycle: false };
+    const s = _successeurs(db, classe, id_annee_dest);
+    return { classe: s.classes[0] || null, fin_cycle: s.fin_cycle };
   }
-
   /**
-   * Prépare les propositions de passage d'une classe à partir de la moyenne annuelle (moteur de calcul).
-   * N'enregistre que des propositions « en_attente » ; ignore les élèves déjà proposés/validés ou dont les résultats sont incomplets.
+   * L'ancien onglet « Passages » est supprimé : les décisions de passage se prennent dans Scolarité → Réinscription
+   * (proposition par la moyenne annuelle, règles de succession, déclaration de résultat, salle, traçabilité).
+   * Ces fonctions sont conservées pour la compatibilité mais refusent toute opération : l'historique (db.passages) reste consultable.
    */
-  function preparerPassages(id_classe, id_annee_dest, user) {
-    const db = load();
-    const classe = db.classes.find(c => c.id === +id_classe); if (!classe) throw new Error('Classe introuvable.');
-    const dest = db.annees_scolaires.find(a => a.id === +id_annee_dest); if (!dest) throw new Error('Choisissez l\'année de destination.');
-    if (dest.id === classe.id_annee) throw new Error('L\'année de destination doit être différente de l\'année d\'origine.');
-    if (dest.statut === 'cloturee') throw new Error('L\'année de destination est clôturée.');
-    const res = calculerClasse(classe.id, classe.id_annee); if (!res) throw new Error('Calcul impossible pour cette classe.');
-    const crees = [], ignores = [];
-    res.annuel.forEach(a => {
-      const insc = db.inscriptions.find(i => i.id === a.id_inscription);
-      const nomE = `${a.eleve.prenom} ${a.eleve.nom}`;
-      if (db.passages.some(p => p.id_inscription_precedente === insc.id && (p.statut === 'en_attente' || p.statut === 'valide'))) { ignores.push({ eleve: nomE, raison: 'Passage déjà proposé ou validé' }); return; }
-      if (!a.complet || a.moyenne === null) { ignores.push({ eleve: nomE, raison: `Résultats incomplets (${a.nb_periodes}/${a.nb_attendu} périodes complètes)` }); return; }
-      const redouble = a.decision?.code === 'redoublement';
-      const sug = classeSuivante(classe, dest.id, redouble);
-      const decision = sug.fin_cycle && !redouble ? 'sortie' : a.decision.code;
-      const rec = { id: nextId(db, 'passages'), type: 'annuel', id_eleve: insc.id_eleve, id_inscription_precedente: insc.id,
-        id_annee_origine: classe.id_annee, id_classe_origine: classe.id, id_annee_destination: dest.id, id_classe_destination: sug.classe?.id || null,
-        moyenne_annuelle: round(a.moyenne, 4), rang_annuel: a.rang, decision_calculee: a.decision.code, decision, statut: 'en_attente', statut_resultat: a.statut,
-        propose_par: _qui(user), date_proposition: new Date().toISOString(), valide_par: null, date_decision: null, id_inscription_suivante: null, commentaire: '', motif_refus: '' };
-      db.passages.push(rec); crees.push(rec);
-    });
-    if (crees.length) save(db);
-    return { crees: crees.length, ignores };
-  }
-
-  /** Demande manuelle : transfert ou changement de classe (même année) — soumise elle aussi à approbation */
-  function creerPassageManuel(data, user) {
-    const db = load();
-    const insc = db.inscriptions.find(i => i.id === +data.id_inscription); if (!insc) throw new Error('Inscription introuvable.');
-    if (!['transfert', 'changement_classe'].includes(data.decision)) throw new Error('Type de demande invalide.');
-    if (db.passages.some(p => p.id_inscription_precedente === insc.id && (p.statut === 'en_attente' || p.statut === 'valide') && p.type === 'manuel')) throw new Error('Une demande est déjà en cours pour cette inscription.');
-    let id_classe_destination = null;
-    if (data.decision === 'changement_classe') {
-      const cl = db.classes.find(c => c.id === +data.id_classe_destination);
-      if (!cl || cl.id_annee !== insc.id_annee) throw new Error('Choisissez une classe de la même année scolaire.');
-      if (cl.id === insc.id_classe) throw new Error('L\'élève est déjà dans cette classe.');
-      id_classe_destination = cl.id;
-    }
-    const rec = { id: nextId(db, 'passages'), type: 'manuel', id_eleve: insc.id_eleve, id_inscription_precedente: insc.id,
-      id_annee_origine: insc.id_annee, id_classe_origine: insc.id_classe, id_annee_destination: insc.id_annee, id_classe_destination,
-      moyenne_annuelle: null, decision_calculee: null, decision: data.decision, statut: 'en_attente', propose_par: _qui(user),
-      date_proposition: new Date().toISOString(), valide_par: null, date_decision: null, id_inscription_suivante: null, commentaire: data.commentaire || '', motif_refus: '' };
-    db.passages.push(rec); save(db); return rec;
-  }
-
-  /** Ajuste une proposition en attente (décision et classe de destination) */
-  function modifierPassage(id, data) {
-    const db = load(), p = db.passages.find(x => x.id === +id); if (!p) throw new Error('Proposition introuvable.');
-    if (p.statut !== 'en_attente') throw new Error('Seule une proposition en attente peut être modifiée.');
-    if (data.decision !== undefined) {
-      if (!['passage', 'passage_revision', 'redoublement', 'sortie', 'transfert', 'changement_classe'].includes(data.decision)) throw new Error('Décision invalide.');
-      if (p.type === 'manuel' && !['transfert', 'changement_classe'].includes(data.decision)) throw new Error('Décision invalide pour cette demande.');
-      p.decision = data.decision;
-    }
-    if (data.id_classe_destination !== undefined) p.id_classe_destination = data.id_classe_destination ? +data.id_classe_destination : null;
-    if (data.commentaire !== undefined) p.commentaire = String(data.commentaire).slice(0, 300);
-    save(db); return p;
-  }
-
-  /** Validation (circuit d'approbation) : crée l'inscription de destination, clôt l'inscription d'origine, trace l'utilisateur */
-  function validerPassage(id, user) {
-    _exigerValideur(user);
-    const db = load(), p = db.passages.find(x => x.id === +id); if (!p) throw new Error('Proposition introuvable.');
-    if (p.statut !== 'en_attente') throw new Error('Cette proposition a déjà été traitée.');
-    const src = db.inscriptions.find(i => i.id === p.id_inscription_precedente); if (!src) throw new Error('Inscription d\'origine introuvable.');
-    if (db.passages.some(x => x.id !== p.id && x.id_inscription_precedente === src.id && x.statut === 'valide' && x.type !== 'historique')) throw new Error('Doublon : cet élève a déjà un passage validé pour cette inscription.');
-    if (p.type === 'annuel') {                                   // recalcul : la moyenne validée est celle du moment
-      const a = calculerClasse(src.id_classe, src.id_annee)?.annuel.find(x => x.id_inscription === src.id);
-      if (!a || !a.complet) throw new Error('Les résultats annuels de cet élève ne sont plus complets : validation impossible.');
-      p.moyenne_annuelle = round(a.moyenne, 4); p.rang_annuel = a.rang;
-    }
-    const d = p.decision;
-    let nouvelle = null;
-    if (['passage', 'passage_revision', 'redoublement'].includes(d)) {
-      const cl = db.classes.find(c => c.id === p.id_classe_destination);
-      if (!cl) throw new Error('Choisissez la classe de destination avant de valider.');
-      if (cl.id_annee !== p.id_annee_destination) throw new Error('La classe de destination n\'appartient pas à l\'année de destination.');
-      nouvelle = createInscription({ id_eleve: p.id_eleve, id_annee: p.id_annee_destination, id_classe: cl.id });   // refuse doublon d'année / classe complète
-      src.statut = 'termine';
-    } else if (d === 'sortie') src.statut = 'termine';
-    else if (d === 'transfert') src.statut = 'transfere';
-    else if (d === 'changement_classe') {
-      const cl = db.classes.find(c => c.id === p.id_classe_destination);
-      if (!cl) throw new Error('Choisissez la nouvelle classe.');
-      updateInscription(src.id, { id_classe: cl.id });           // refusé si l'élève a déjà des notes
-      nouvelle = src;
-    }
-    Object.assign(p, { statut: 'valide', valide_par: _qui(user), date_decision: new Date().toISOString(), id_inscription_suivante: nouvelle?.id || null });
-    save(db); return p;
-  }
-  function refuserPassage(id, motif, user) {
-    _exigerValideur(user);
-    const db = load(), p = db.passages.find(x => x.id === +id); if (!p) throw new Error('Proposition introuvable.');
-    if (p.statut !== 'en_attente') throw new Error('Cette proposition a déjà été traitée.');
-    Object.assign(p, { statut: 'refuse', motif_refus: String(motif || '').slice(0, 300), valide_par: _qui(user), date_decision: new Date().toISOString() });
-    save(db); return p;
-  }
+  const _passagesRemplaces = () => { throw new Error('Les passages se décident désormais dans Scolarité → Réinscription.'); };
+  function preparerPassages() { _passagesRemplaces(); }
+  function creerPassageManuel() { _passagesRemplaces(); }
+  function modifierPassage() { _passagesRemplaces(); }
+  function validerPassage() { _passagesRemplaces(); }
+  function refuserPassage() { _passagesRemplaces(); }
   /** Parcours scolaire d'un élève : une ligne par année (classe, moyenne annuelle, décision) — jamais supprimé */
   function getParcoursEleve(id_eleve) {
     return getInscriptions({ id_eleve }).map(i => {
@@ -1325,6 +2083,513 @@ const DB = (() => {
       const p = load().passages.find(x => x.id_inscription_precedente === i.id && x.statut === 'valide');
       return { inscription: i, annee: getAnneeById(i.id_annee), classe: getClasseById(i.id_classe), moyenne: a?.moyenne ?? null, rang: a?.rang ?? null, decision: p ? (DECISIONS[p.decision] || p.decision) : null };
     }).sort((x, y) => x.inscription.id_annee - y.inscription.id_annee);
+  }
+
+  /* ══════════════════════════════════════════════════
+     RÉINSCRIPTION (Scolarité → Réinscription) — remplace l'ancien onglet « Passages »
+     Deux procédures distinctes, contrôlées ICI (aucun autre bouton, page ou appel direct ne permet de les contourner) :
+     A. RÉINSCRIRE : l'élève était inscrit l'année scolaire PRÉCÉDENTE (selon les années réellement enregistrées).
+        Moyenne annuelle (moteur existant) → décision PROPOSÉE ; décision explicite « Passer » ou « Redoubler » ;
+        s'écarter de la proposition (ou décider sans moyenne) exige la permission « Passages — Valider » et un motif.
+     B. RÉINSCRIRE (RETOUR) : au moins une année scolaire enregistrée s'est écoulée sans inscription depuis la dernière.
+        DÉCLARATION DE RÉSULTAT COMPLÈTE OBLIGATOIRE avant toute validation.
+     • classe de destination : règles de succession des classes (ordre + succession) ; redoublement = même classe autorisée
+     • salle de destination : obligatoire si la classe a des salles actives (capacité vérifiée)
+     • classes d'examen : décision officielle (jamais déduite de la seule moyenne annuelle) + PV, école d'origine, moyenne et rang à l'examen national
+     • déclarations conservées (db.declarations) : jamais écrasées, une nouvelle déclaration remplace la précédente sans l'effacer
+     • traçabilité : db.passages (type « reinscription ») + déclaration + journal ; une seule inscription par élève et par année
+  ══════════════════════════════════════════════════ */
+  const _millesime = a => +((/\d{4}/.exec(a?.annee || '') || [])[0] || 0);
+  /** Seuil de passage annuel d'une catégorie : configurable (Paramétrage → Catégories), à défaut le seuil de réussite (5/10 au primaire, 10/20 sinon) */
+  function seuilPassage(cat) {
+    const v = cat?.seuil_passage;
+    return v !== undefined && v !== null && v !== '' ? +v : +(cat?.seuil ?? ((cat?.bareme || 20) <= 10 ? 5 : 10));
+  }
+  const DECISIONS_OFFICIELLES = ['passage', 'passage_revision', 'redoublement', 'admis', 'sortie'];
+  const _anneesTriees = db => db.annees_scolaires.slice().sort((a, b) => _millesime(a) - _millesime(b) || a.id - b.id);
+  /** Année scolaire enregistrée immédiatement avant celle-ci (null s'il n'y en a pas) */
+  function getAnneePrecedente(id_annee) { const l = _anneesTriees(load()), k = l.findIndex(a => a.id === +id_annee); return k > 0 ? l[k - 1] : null; }
+  /** Options de l'établissement pour la réinscription */
+  const optionsReinscription = () => ({ examen_obligatoire: true, ...(load().ecole?.reinscription || {}) });
+
+  /** Résultats officiels d'une inscription (périodes de SA catégorie, moyenne annuelle, décisions) — rien n'est inventé */
+  function _resultatInscription(db, insc) {
+    const cl = db.classes.find(c => c.id === insc.id_classe);
+    const cat = cl && db.categories.find(c => c.id === cl.id_categorie);
+    const annee = db.annees_scolaires.find(a => a.id === insc.id_annee) || null;
+    const salle = insc.id_salle ? db.salles.find(s => s.id === insc.id_salle) || null : null;
+    const r = { inscription: insc, annee, classe: cl || null, salle, categorie: cat || null, periodes: [], annuel: null, utilisable: false, manque: '', decisions: [], decision: null };
+    r.decisions = db.passages.filter(p => p.id_inscription_precedente === insc.id && p.statut === 'valide').sort((x, y) => String(x.date_decision || '').localeCompare(String(y.date_decision || '')));
+    r.decision = r.decisions.filter(p => DECISIONS_OFFICIELLES.includes(p.decision)).pop() || null;
+    if (!cl || !cat) { r.manque = 'Classe ou niveau introuvable.'; return r; }
+    if (cl.id_annee !== insc.id_annee) { r.manque = 'Incohérence : la classe n\'appartient pas à l\'année de l\'inscription.'; return r; }
+    const calc = calculerClasse(cl.id, insc.id_annee);
+    r.periodes = getPeriodes(cl.id_categorie).map(p => {
+      const per = calc?.periodes[p.id], row = per?.eleves.find(e => e.id_inscription === insc.id);
+      return { periode: p, moyenne: row?.moyenne_generale ?? null, rang: row?.rang ?? null, effectif: row?.effectif_rang ?? per?.effectif ?? 0, complet: !!row?.complet, manquantes: row ? row.manquantes : null,
+        matieres: row ? per.matieres.map(cm => ({ nom: cm.nom, coefficient: cm.coefficient, moyenne: row.matieres[cm.id]?.moyenne ?? null })) : [] };
+    });
+    const a = calc?.annuel.find(x => x.id_inscription === insc.id) || null;
+    if (!a) r.manque = ['transfere', 'abandon'].includes(insc.statut) ? 'Élève sorti en cours d\'année : aucun résultat annuel calculé.' : 'Aucun résultat enregistré pour cette année.';
+    else {
+      r.annuel = { moyenne: a.moyenne, rang: a.rang, nb_periodes: a.nb_periodes, nb_attendu: a.nb_attendu, complet: a.complet, statut: a.statut, effectif: a.effectif_rang ?? calc.effectif, bareme: cat.bareme };
+      if (a.moyenne === null) r.manque = 'Aucune moyenne enregistrée pour cette année.';
+      else if (!a.complet) r.manque = `Résultats incomplets : ${a.nb_periodes}/${a.nb_attendu} période(s) avec moyenne${a.nb_periodes === a.nb_attendu ? ', notes manquantes' : ''}. La moyenne annuelle ne peut pas fonder la proposition.`;
+      else r.utilisable = true;
+    }
+    return r;
+  }
+
+  /**
+   * Dossier de réinscription d'un élève pour l'année cible (par défaut : année sélectionnée).
+   * mode : bloque | deja_inscrit | nouveau | normal (A. Réinscrire) | retour (B. Réinscrire (retour))
+   */
+  function dossierReinscription(id_eleve, id_annee) {
+    const db = load();
+    const eleve = db.eleves.find(e => e.id === +id_eleve); if (!eleve) return null;
+    const cible = db.annees_scolaires.find(a => a.id === +(id_annee ?? getAnneeVue()?.id)) || null;
+    const anneeDe = i => db.annees_scolaires.find(a => a.id === i.id_annee);
+    const historique = db.inscriptions.filter(i => i.id_eleve === eleve.id).sort((a, b) => _millesime(anneeDe(a)) - _millesime(anneeDe(b)) || a.id - b.id).map(i => _resultatInscription(db, i));
+    const d = { eleve, cible, historique, mouvements: db.passages.filter(p => p.id_eleve === eleve.id && p.statut === 'valide').sort((x, y) => String(x.date_decision || '').localeCompare(String(y.date_decision || ''))),
+      declarations: (db.declarations || []).filter(x => x.id_eleve === eleve.id).sort((x, y) => String(y.date).localeCompare(String(x.date))),
+      antecedents: (eleve.antecedents || []).slice(), mode: 'bloque', actions: [], messages: [], source: null, examen: false, seuil: null, atteint: null, proposition: null,
+      successeurs: { mode: null, fin_cycle: false, classes: [], message: '' }, meme: [], annees_absence: [], classes_cible: [], equivalente: null, inscriptionCible: null, options: optionsReinscription() };
+    const msg = (type, texte) => d.messages.push({ type, texte });
+    if (!cible) { msg('warning', 'Aucune année scolaire sélectionnée.'); return d; }
+    d.classes_cible = _trierClasses(db, db.classes.filter(c => c.id_annee === cible.id && c.statut !== 'inactive'));
+    if (cible.statut === 'cloturee') { msg('warning', `L'année ${cible.annee} est clôturée : aucune réinscription possible. Sélectionnez l'année à préparer.`); return d; }
+    if (!eleve.actif) msg('info', 'Dossier archivé : il sera réactivé par la réinscription.');
+
+    const ic = historique.find(h => h.inscription.id_annee === cible.id);
+    if (ic) {
+      d.inscriptionCible = ic.inscription; d.mode = 'deja_inscrit';
+      if (['transfere', 'abandon'].includes(ic.inscription.statut)) msg('warning', `Inscription ${cible.annee} déjà close (${ic.inscription.statut === 'transfere' ? 'transfert' : 'abandon'}) : un élève n'a qu'une inscription par année.`);
+      else { msg('info', `Déjà inscrit(e) en ${cible.annee} — ${ic.classe?.nom || '?'}${ic.salle ? ' · salle ' + ic.salle.nom : ''}. Une seule inscription par année scolaire : seul un transfert reste possible.`); if (_inscActive(ic.inscription, db)) d.actions = ['transfert']; }
+      return d;
+    }
+    const avant = historique.filter(h => _millesime(h.annee) < _millesime(cible)), apres = historique.filter(h => _millesime(h.annee) > _millesime(cible));
+    if (!avant.length) {
+      if (apres.length) { msg('warning', `L'élève est déjà inscrit dans une année ultérieure (${apres[0].annee?.annee}).`); return d; }
+      d.mode = 'nouveau'; d.actions = ['externe'];
+      msg('info', 'Aucune inscription antérieure dans l\'établissement : il s\'agit d\'une première inscription (Scolarité → Inscriptions) ou d\'une admission depuis un autre établissement.');
+      return d;
+    }
+    const src = avant[avant.length - 1], si = src.inscription; d.source = src;
+    if (!src.classe || !src.categorie) { msg('danger', src.manque || 'Dernière classe introuvable.'); return d; }
+    d.examen = !!src.classe.examen; d.seuil = seuilPassage(src.categorie);
+    if (src.utilisable) d.atteint = round(src.annuel.moyenne, 6) >= d.seuil;
+    if (src.decision?.decision === 'sortie' && src.decision.id_annee_destination === cible.id) { msg('info', `Parcours clôturé pour ${cible.annee} (fin de cycle, décision du ${String(src.decision.date_decision).slice(0, 10)}).`); return d; }
+    if (!d.classes_cible.length) msg('warning', `Aucune classe active n'existe en ${cible.annee} : créez-les (Paramétrage → Classes et niveaux) ou reconduisez la configuration.`);
+
+    // années scolaires ENREGISTRÉES entre la dernière inscription et l'année cible, sans inscription : critère du RETOUR
+    d.annees_absence = _anneesTriees(db).filter(a => _millesime(a) > _millesime(src.annee) && _millesime(a) < _millesime(cible));
+    if (d.annees_absence.length) {
+      d.mode = 'retour'; d.actions = d.classes_cible.length ? ['retour'] : [];
+      d.equivalente = db.classes.find(c => c.id_annee === cible.id && c.statut !== 'inactive' && String(c.code).toUpperCase() === String(src.classe.code).toUpperCase())
+        || d.classes_cible.find(c => c.ordre === src.classe.ordre) || null;
+      msg('info', `Ancien élève : dernière inscription en ${src.annee?.annee} (${src.classe.nom}), non réinscrit en ${d.annees_absence.map(a => a.annee).join(', ')}.`);
+      msg('warning', 'Réinscription de retour : une déclaration de résultat complète est obligatoire avant la validation.');
+      return d;
+    }
+
+    d.mode = 'normal';
+    if (si.statut === 'transfere' || si.sortie?.type === 'transfert') msg('info', `L'élève a été transféré en ${src.annee?.annee}${si.sortie?.etablissement ? ' vers ' + si.sortie.etablissement : ''}.`);
+    d.successeurs = _successeurs(db, src.classe, cible.id);
+    d.meme = _memeNiveau(db, src.classe, cible.id);
+    if (d.examen) {
+      msg('info', `${src.classe.nom} est une classe d'examen : la décision officielle (passage ou redoublement) doit être choisie explicitement${src.utilisable ? ` — moyenne annuelle interne ${round(src.annuel.moyenne, 2)}/${src.categorie.bareme}, à titre indicatif seulement` : ''}. Résultat de l'examen national à déclarer (PV, école d'origine, moyenne, rang).`);
+    } else if (src.utilisable) {
+      d.proposition = d.atteint ? 'passage' : 'redoublement';
+      msg(d.atteint ? 'success' : 'warning', `Moyenne annuelle ${round(src.annuel.moyenne, 2)}/${src.categorie.bareme} — seuil de passage ${d.seuil} : ${d.atteint ? 'atteint' : 'non atteint'}. Situation proposée : ${d.atteint ? 'passage en classe supérieure' : 'redoublement'}.`);
+    } else msg('warning', `${src.manque} Aucune situation n'est proposée : la décision doit être prise et motivée par un responsable autorisé.`);
+    d.actions = ['passage', 'redoublement', 'transfert'];
+    if (!d.successeurs.classes.length && !d.successeurs.fin_cycle) { d.actions = d.actions.filter(a => a !== 'passage'); msg('warning', d.successeurs.message); }
+    if (d.successeurs.fin_cycle) msg('info', d.successeurs.message + ' « Passer » clôture le parcours de l\'élève dans l\'établissement.');
+    if (!d.meme.length) { d.actions = d.actions.filter(a => a !== 'redoublement'); msg('warning', `Aucune classe ${src.classe.nom} (code ${src.classe.code}) active en ${cible.annee} : redoublement impossible tant qu'elle n'existe pas.`); }
+    return d;
+  }
+
+  /** Élèves de l'année précédente à réinscrire dans l'année cible (A) — avec leur état */
+  function elevesAReinscrire(id_annee_cible) {
+    const db = load(), cible = db.annees_scolaires.find(a => a.id === +id_annee_cible); if (!cible) return [];
+    const prec = getAnneePrecedente(cible.id); if (!prec) return [];
+    const dejaCible = new Set(db.inscriptions.filter(i => i.id_annee === cible.id).map(i => i.id_eleve));
+    return db.inscriptions.filter(i => i.id_annee === prec.id).map(i => {
+      const e = db.eleves.find(x => x.id === i.id_eleve), cl = db.classes.find(c => c.id === i.id_classe);
+      const fin = db.passages.some(p => p.id_inscription_precedente === i.id && p.statut === 'valide' && ['sortie', 'transfert'].includes(p.decision));
+      return { eleve: e, inscription: i, classe: cl, salle: db.salles.find(s => s.id === i.id_salle) || null, etat: dejaCible.has(i.id_eleve) ? 'reinscrit' : fin ? 'parti' : 'a_faire' };
+    }).filter(x => x.eleve).sort((a, b) => (a.classe?.ordre || 0) - (b.classe?.ordre || 0) || (a.eleve.nom + a.eleve.prenom).localeCompare(b.eleve.nom + b.eleve.prenom, 'fr'));
+  }
+  /** Anciens élèves de RETOUR possibles pour l'année cible (B) : non inscrits pendant au moins une année enregistrée intermédiaire */
+  function elevesRetour(id_annee_cible) {
+    const db = load(), cible = db.annees_scolaires.find(a => a.id === +id_annee_cible); if (!cible) return [];
+    const mc = _millesime(cible), annees = _anneesTriees(db);
+    const parEleve = new Map();
+    db.inscriptions.forEach(i => { const a = db.annees_scolaires.find(x => x.id === i.id_annee); (parEleve.get(i.id_eleve) || parEleve.set(i.id_eleve, []).get(i.id_eleve)).push({ i, a }); });
+    const out = [];
+    parEleve.forEach((l, id_eleve) => {
+      if (l.some(x => _millesime(x.a) >= mc)) return;                                  // déjà inscrit cette année ou plus tard
+      const der = l.sort((x, y) => _millesime(x.a) - _millesime(y.a)).pop();
+      const absences = annees.filter(a => _millesime(a) > _millesime(der.a) && _millesime(a) < mc);
+      if (!absences.length) return;                                                     // inscrit l'année précédente : réinscription ordinaire
+      const e = db.eleves.find(x => x.id === id_eleve); if (!e) return;
+      out.push({ eleve: e, inscription: der.i, annee: der.a, classe: db.classes.find(c => c.id === der.i.id_classe), salle: db.salles.find(s => s.id === der.i.id_salle) || null, annees_absence: absences });
+    });
+    return out.sort((a, b) => (a.eleve.nom + a.eleve.prenom).localeCompare(b.eleve.nom + b.eleve.prenom, 'fr'));
+  }
+
+  /** Inscription annuelle (sans enregistrement, pour les transactions) — un élève, une seule inscription par année ; salle contrôlée */
+  function _nouvelleInscription(db, id_eleve, id_annee, id_classe, id_salle) {
+    const eleve = db.eleves.find(e => e.id === +id_eleve), classe = db.classes.find(c => c.id === +id_classe);
+    if (!eleve) throw new Error('Élève introuvable.');
+    if (!classe) throw new Error('Classe introuvable.');
+    if (classe.id_annee !== +id_annee) throw new Error('Cette classe n\'appartient pas à l\'année scolaire choisie.');
+    if (classe.statut === 'inactive') throw new Error(`La classe ${classe.nom} est désactivée.`);
+    _anneeModifiable(db, id_annee);
+    if (db.inscriptions.some(i => i.id_eleve === eleve.id && i.id_annee === +id_annee)) throw new Error('Cet élève est déjà inscrit pour cette année scolaire.');
+    const salle = _verifierSalle(db, classe, id_salle, null);
+    if (!eleve.actif) eleve.actif = 1;                                 // retour d'un dossier archivé
+    const rec = { id: nextId(db, 'inscriptions'), id_eleve: eleve.id, id_annee: +id_annee, id_classe: classe.id, id_salle: salle, date_inscription: new Date().toISOString(), statut: 'inscrit' };
+    db.inscriptions.push(rec); return rec;
+  }
+  /** Trace d'une opération (élève, années, classes, salle, moyenne, décision, date, utilisateur, motif) */
+  function _tracerReinscription(db, o, user) {
+    const now = new Date().toISOString(), qui = _qui(user) || _acteur();
+    const rec = { id: nextId(db, 'passages'), type: 'reinscription', statut: 'valide', id_eleve: o.id_eleve,
+      id_inscription_precedente: o.src?.id ?? null, id_annee_origine: o.src?.id_annee ?? null, id_classe_origine: o.src?.id_classe ?? null, id_salle_origine: o.src?.id_salle ?? null,
+      id_annee_destination: o.id_annee, id_classe_destination: o.id_classe ?? null, id_salle_destination: o.nouvelle?.id_salle ?? null, id_inscription_suivante: o.nouvelle?.id ?? null,
+      moyenne_annuelle: o.moyenne ?? null, rang_annuel: o.rang ?? null, seuil: o.seuil ?? null, source_resultat: o.source_resultat || (o.moyenne !== null && o.moyenne !== undefined ? 'officiel' : null),
+      decision: o.decision, decision_calculee: o.decision_calculee ?? null, motif: String(o.motif || '').trim().slice(0, 300), commentaire: String(o.observations || '').trim().slice(0, 600),
+      reference: String(o.reference || '').trim().slice(0, 120), transfert: o.transfert || null, antecedent: o.antecedent || null, id_declaration: o.id_declaration ?? null,
+      propose_par: qui, valide_par: qui, date_proposition: now, date_decision: now, motif_refus: '' };
+    db.passages.push(rec); return rec;
+  }
+  /** Anciennes propositions en attente (ancien onglet Passages) de l'inscription source : closes, remplacées par la réinscription */
+  function _annulerPropositions(db, id_inscription, user) {
+    db.passages.filter(p => p.id_inscription_precedente === id_inscription && p.statut === 'en_attente')
+      .forEach(p => Object.assign(p, { statut: 'annule', motif_refus: 'Remplacée par une décision de réinscription', valide_par: _qui(user), date_decision: new Date().toISOString() }));
+  }
+
+  /* ── DÉCLARATION DES RÉSULTATS ── */
+  const RESULTATS_DECLARES = ['admis', 'passage', 'redoublement', 'echec', 'autre'];
+  const LIB_RESULTATS = { admis: 'Admis(e)', passage: 'Passage', redoublement: 'Redoublement', echec: 'Échec', autre: 'Autre' };
+  const _num = v => (v === undefined || v === null || String(v).trim() === '') ? null : Number(String(v).replace(',', '.'));
+  /**
+   * Contrôle et normalise une déclaration. ctx : { retour, examen, bareme, classePrecedente, id_annee_reference }
+   * Retour : déclaration COMPLÈTE obligatoire (année, classe, résultat, décision proposée). Examen : PV, école d'origine, moyenne et rang nationaux.
+   */
+  function _validerDeclaration(db, decl, ctx) {
+    const d = decl || {}, err = m => { throw new Error('Déclaration des résultats incomplète : ' + m); };
+    const out = { annee_reference: String(d.annee_reference || '').trim(), id_annee_reference: ctx.id_annee_reference ?? null,
+      id_classe_precedente: ctx.classePrecedente?.id ?? null, classe_precedente: String(d.classe_precedente || ctx.classePrecedente?.nom || '').trim(),
+      etablissement: String(d.etablissement || '').trim().slice(0, 120), resultat: String(d.resultat || '').trim(), resultat_detail: String(d.resultat_detail || '').trim().slice(0, 200),
+      decision_proposee: d.decision_proposee || '', observations: String(d.observations || '').trim().slice(0, 600), moyenne_annuelle: null, bareme: +(d.bareme || ctx.bareme || 20), examen: null };
+    if (!/^\d{4}-\d{4}$/.test(out.annee_reference)) err('année scolaire de référence au format 2024-2025.');
+    const [y1, y2] = out.annee_reference.split('-').map(Number); if (y2 !== y1 + 1) err('l\'année de référence doit couvrir deux années consécutives.');
+    if (!out.classe_precedente) err('classe précédemment fréquentée.');
+    if (!RESULTATS_DECLARES.includes(out.resultat)) err('résultat ou décision de fin d\'année.');
+    if (!['passage', 'redoublement'].includes(out.decision_proposee)) err('décision proposée (redoublement ou passage).');
+    const m = _num(d.moyenne_annuelle);
+    if (m !== null) { if (!isFinite(m) || m < 0 || m > out.bareme) throw new Error(`Moyenne annuelle déclarée invalide (0 à ${out.bareme}).`); out.moyenne_annuelle = round(m, 2); }
+    if (ctx.examen) {
+      const x = d.examen || {}, obligatoire = optionsReinscription().examen_obligatoire;
+      const ex = { pv: String(x.pv || '').trim(), ecole_origine: String(x.ecole_origine || '').trim(), moyenne_nationale: _num(x.moyenne_nationale), rang_national: _num(x.rang_national) };
+      const vide = !ex.pv && !ex.ecole_origine && ex.moyenne_nationale === null && ex.rang_national === null;
+      if (obligatoire && (!ex.pv || !ex.ecole_origine || ex.moyenne_nationale === null || ex.rang_national === null))
+        err('pour une classe d\'examen, le PV, l\'école d\'origine, la moyenne et le rang à l\'examen national sont obligatoires.');
+      if (ex.pv && !/^[A-Za-z0-9][A-Za-z0-9 /.\-_°]{1,39}$/.test(ex.pv)) throw new Error('Référence PV invalide (2 à 40 caractères : lettres, chiffres, espace, / . - _).');
+      if (ex.ecole_origine && ex.ecole_origine.length < 2) throw new Error('École d\'origine invalide.');
+      if (ex.moyenne_nationale !== null && (!isFinite(ex.moyenne_nationale) || ex.moyenne_nationale < 0 || ex.moyenne_nationale > 20)) throw new Error('Moyenne de l\'examen national invalide (0 à 20).');
+      if (ex.rang_national !== null && !(Number.isInteger(ex.rang_national) && ex.rang_national >= 1 && ex.rang_national <= 1000000)) throw new Error('Rang à l\'examen national invalide (entier positif).');
+      if (!vide) out.examen = { ...ex, moyenne_nationale: ex.moyenne_nationale === null ? null : round(ex.moyenne_nationale, 2) };
+    }
+    return out;
+  }
+  /** Enregistre une déclaration ; une déclaration antérieure pour la même année de référence est conservée (statut « remplacée ») */
+  function _enregistrerDeclaration(db, o, user) {
+    db.declarations = db.declarations || [];
+    db.declarations.filter(x => x.id_eleve === o.id_eleve && x.annee_reference === o.annee_reference && x.statut === 'valide').forEach(x => { x.statut = 'remplacee'; x.remplacee_le = new Date().toISOString(); });
+    const rec = { id: nextId(db, 'declarations'), statut: 'valide', ...o, par: _qui(user) || _acteur(), date: new Date().toISOString() };
+    db.declarations.push(rec); return rec;
+  }
+  /**
+   * Correction d'une déclaration de résultats : une NOUVELLE version est créée (motif, date, auteur), l'ancienne est conservée « remplacée ».
+   * La décision déjà appliquée (passage / redoublement) ne peut pas être changée par une correction.
+   */
+  function corrigerDeclaration(id, data, motif) {
+    const db = load(), old = (db.declarations || []).find(x => x.id === +id);
+    if (!old || old.statut !== 'valide') throw new Error('Déclaration introuvable ou déjà remplacée.');
+    const m = String(motif || '').trim(); if (m.length < 5) throw new Error('Le motif de la correction est obligatoire (5 caractères minimum).');
+    const d = data || {};
+    if (d.decision_proposee && d.decision_proposee !== old.decision_proposee) throw new Error('La décision déjà appliquée ne peut pas être modifiée par une correction : annulez l\'inscription puis refaites la réinscription.');
+    const base = { annee_reference: old.annee_reference, classe_precedente: old.classe_precedente, etablissement: old.etablissement, resultat: old.resultat, resultat_detail: old.resultat_detail,
+      decision_proposee: old.decision_proposee, observations: old.observations, moyenne_annuelle: old.moyenne_annuelle, bareme: old.bareme, examen: old.examen || undefined };
+    const decl = _validerDeclaration(db, { ...base, ...d, decision_proposee: old.decision_proposee },
+      { examen: !!old.examen || !!d.examen, bareme: old.bareme, classePrecedente: { id: old.id_classe_precedente, nom: d.classe_precedente || old.classe_precedente }, id_annee_reference: old.id_annee_reference });
+    if (old.examen && decl.resultat === 'echec' && ['passage', 'admis', 'sortie'].includes(old.decision)) throw new Error('Résultat « Échec » incompatible avec la décision de passage déjà appliquée.');
+    const now = new Date().toISOString();
+    const rec = { ...old, ...decl, id: nextId(db, 'declarations'), statut: 'valide', remplace: old.id, motif_correction: m, par: _qui() || _acteur(), date: now, corrections: (old.corrections || 0) + 1 };
+    Object.assign(old, { statut: 'remplacee', remplacee_le: now, remplacee_par: rec.id });
+    db.declarations.push(rec);
+    const p = db.passages.find(x => x.id === old.id_passage);
+    if (p) { p.historique_declarations = [...(p.historique_declarations || []), old.id]; p.id_declaration = rec.id; }
+    save(db);
+    const e = db.eleves.find(x => x.id === old.id_eleve);
+    _tracer('REINSCRIPTION', 'UPDATE', `Correction de la déclaration ${old.annee_reference} de ${e?.prenom || ''} ${e?.nom || ''} — motif : ${m}`);
+    return rec;
+  }
+
+  /**
+   * ANALYSE DES RÉINSCRIPTIONS DE RETOUR ET DES INTERRUPTIONS DE SCOLARITÉ — uniquement à partir des inscriptions réellement enregistrées.
+   * • reprise : inscription précédée d'au moins une année scolaire ENREGISTRÉE sans inscription de l'élève ;
+   * • retour enregistré : reprise passée par « Réinscrire (retour) » (trace de décision « retour ») ;
+   * • dossier complet : reprise associée à une déclaration de résultats valide ; sinon incomplet (ex. réintégration antérieure à la v2.8) ;
+   * • potentiel : ancien élève non encore réinscrit dans l'année de retour visée — jamais compté comme retour confirmé.
+   * f : { id_annee_retour ('' = toutes), id_annee_cible (potentiels), id_annee_derniere, id_categorie, id_classe, id_salle, statut, decision }
+   */
+  function analyseRetours(f = {}) {
+    const db = load(), annees = _anneesTriees(db), M = a => _millesime(a);
+    const anneeDe = id => db.annees_scolaires.find(a => a.id === id) || null, classeDe = id => db.classes.find(c => c.id === id) || null, salleDe = id => id ? db.salles.find(x => x.id === id) || null : null;
+    const parEleve = new Map();
+    db.inscriptions.forEach(i => { (parEleve.get(i.id_eleve) || parEleve.set(i.id_eleve, []).get(i.id_eleve)).push(i); });
+    const reprises = [];
+    parEleve.forEach((l, id_eleve) => {
+      const tri = l.slice().sort((x, y) => M(anneeDe(x.id_annee)) - M(anneeDe(y.id_annee)));
+      for (let k = 1; k < tri.length; k++) {
+        const prev = tri[k - 1], cur = tri[k], ap = anneeDe(prev.id_annee), ac = anneeDe(cur.id_annee);
+        const trou = annees.filter(a => M(a) > M(ap) && M(a) < M(ac));
+        if (!trou.length) continue;
+        const p = db.passages.find(x => x.statut === 'valide' && x.id_inscription_suivante === cur.id);
+        const decl = (db.declarations || []).find(d => d.statut === 'valide' && d.id_eleve === id_eleve && d.id_annee_cible === cur.id_annee);
+        const cl = classeDe(cur.id_classe), cp = classeDe(prev.id_classe);
+        const niveau = cl && cp ? (cl.ordre > cp.ordre ? 'superieur' : cl.ordre === cp.ordre ? 'meme' : 'inferieur') : null;
+        reprises.push({ eleve: db.eleves.find(e => e.id === id_eleve), inscription: cur, annee: ac, classe: cl, salle: salleDe(cur.id_salle),
+          precedente: prev, annee_precedente: ap, classe_precedente: cp, salle_precedente: salleDe(prev.id_salle), interruption: trou.length, annees_absence: trou.map(a => a.annee),
+          enregistre: p?.decision === 'retour', passage: p || null, declaration: decl || null, statut: decl ? 'complet' : 'incomplet',
+          decision: decl?.decision === 'passage' || decl?.decision === 'redoublement' ? decl.decision : null, niveau });
+      }
+    });
+    const cible = anneeDe(+(f.id_annee_cible || f.id_annee_retour || getAnneeVue()?.id));
+    const selClasse = f.id_classe ? classeDe(+f.id_classe) : null;
+    const okClasse = c => (!f.id_categorie || c?.id_categorie === +f.id_categorie) && (!selClasse || (c && (c.id === selClasse.id || String(c.code).toUpperCase() === String(selClasse.code).toUpperCase())));
+    // salle : la salle choisie appartient à une année ; dans les autres années, la salle équivalente (même code de salle et même code de classe, reprise à la reconduction) est retenue
+    const selSalle = f.id_salle ? salleDe(+f.id_salle) : null, clSalle = selSalle ? classeDe(selSalle.id_classe) : null;
+    const memeSalle = s => !selSalle || (!!s && (s.id === selSalle.id || ((String(s.code || '').toUpperCase() === String(selSalle.code || '').toUpperCase() || norm(s.nom) === norm(selSalle.nom))
+      && String(classeDe(s.id_classe)?.code || '').toUpperCase() === String(clSalle?.code || '').toUpperCase())));
+    const R = reprises.filter(r => (!f.id_annee_retour || r.annee?.id === +f.id_annee_retour) && (!f.id_annee_derniere || r.annee_precedente?.id === +f.id_annee_derniere)
+      && okClasse(r.classe) && memeSalle(r.salle) && (!f.statut || r.statut === f.statut)
+      && (!f.decision || (r.decision || (r.niveau === 'meme' ? 'redoublement' : r.niveau === 'superieur' ? 'passage' : null)) === f.decision));
+    const P = !cible || f.id_salle || (f.statut && f.statut !== 'potentiel') || f.decision ? [] : elevesRetour(cible.id)
+      .filter(x => (!f.id_annee_derniere || x.annee?.id === +f.id_annee_derniere) && (!f.id_categorie || DB_nomCat(db, x.classe) === DB_nomCat(db, db.classes.find(c => c.id_categorie === +f.id_categorie)))
+        && (!selClasse || String(x.classe?.code).toUpperCase() === String(selClasse.code).toUpperCase()));
+    const RR = f.statut === 'potentiel' ? [] : R;
+    const grouper = (l, cle) => { const m = new Map(); l.forEach(r => { const k = cle(r); if (k) m.set(k, (m.get(k) || 0) + 1); }); return [...m.entries()].map(([libelle, n]) => ({ libelle, n })).sort((a, b) => b.n - a.n || a.libelle.localeCompare(b.libelle, 'fr', { numeric: true })); };
+    const evolution = annees.map(a => ({ annee: a.annee, reprises: RR.filter(r => r.annee?.id === a.id).length, enregistres: RR.filter(r => r.annee?.id === a.id && r.enregistre).length })).filter(x => x.reprises || annees.length <= 6);
+    return {
+      cible, reprises: RR, potentiels: P,
+      indicateurs: {
+        potentiels: P.length, reprises: RR.length, enregistres: RR.filter(r => r.enregistre).length,
+        completes: RR.filter(r => r.statut === 'complet').length, incompletes: RR.filter(r => r.statut === 'incomplet').length,
+        redoublements: RR.filter(r => r.decision === 'redoublement' || (!r.decision && r.niveau === 'meme')).length,
+        superieurs: RR.filter(r => r.decision === 'passage' || (!r.decision && r.niveau === 'superieur')).length
+      },
+      parClasse: grouper(RR, r => r.classe?.nom), parSalle: grouper(RR, r => r.classe ? r.classe.nom + (r.salle ? ' — ' + r.salle.nom : ' (sans salle)') : null),
+      evolution, durees: grouper(RR, r => r.interruption >= 3 ? '3 ans et plus' : r.interruption + (r.interruption > 1 ? ' ans' : ' an'))
+    };
+  }
+  const DB_nomCat = (db, cl) => norm(db.categories.find(c => c.id === cl?.id_categorie)?.nom || '');
+
+  const getDeclarations = id_eleve => (load().declarations || []).filter(x => !id_eleve || x.id_eleve === +id_eleve).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+  /**
+   * A. RÉINSCRIRE (élève inscrit l'année précédente).
+   * data : { id_eleve, id_annee, decision: 'passage' | 'redoublement', id_classe, id_salle, motif, declaration: { resultat, observations, examen: {…} } }
+   */
+  function reinscrire(data, user) {
+    const db = load(), dec = data.decision;
+    if (!['passage', 'redoublement'].includes(dec)) throw new Error('Décision invalide : choisissez « Passer en classe supérieure » ou « Redoubler ».');
+    const d = dossierReinscription(data.id_eleve, data.id_annee);
+    if (!d) throw new Error('Élève introuvable.');
+    if (d.mode === 'retour') _refus('Cet élève n\'a pas été inscrit pendant au moins une année : utilisez « Réinscrire (retour) », avec une déclaration de résultat complète.');
+    if (d.mode !== 'normal' || !d.actions.includes(dec)) throw new Error(`Décision non autorisée pour cet élève. ${d.messages.filter(m => m.type !== 'info' && m.type !== 'success').map(m => m.texte).join(' ')}`.trim());
+    _anneeModifiable(db, d.cible.id);
+    const conforme = !!d.proposition && d.proposition === dec;
+    const motif = String(data.motif || '').trim();
+    if (!conforme) {
+      exiger('passages.valider');                                       // décision sans proposition (examen, moyenne absente) ou contraire à la proposition
+      if (motif.length < 5) throw new Error(d.proposition ? 'Décision différente de la situation proposée : indiquez le motif (5 caractères minimum).' : 'Aucune situation proposée par le système : indiquez le motif de la décision (5 caractères minimum).');
+    }
+    const fin = dec === 'passage' && d.successeurs.fin_cycle;
+    let classe = null;
+    if (!fin) {
+      const permises = dec === 'passage' ? d.successeurs.classes : d.meme;
+      classe = permises.find(c => c.id === +data.id_classe);
+      if (!classe) throw new Error(dec === 'passage' ? 'Choisissez une classe supérieure autorisée par les règles de succession.' : 'Choisissez la classe de redoublement (même classe ou classe de même niveau).');
+    }
+    const src = d.source;
+    const decl = _validerDeclaration(db, { annee_reference: src.annee?.annee, classe_precedente: src.classe.nom, resultat: data.declaration?.resultat || (d.examen ? '' : dec), decision_proposee: dec,
+      moyenne_annuelle: src.utilisable ? src.annuel.moyenne : null, bareme: src.categorie.bareme, ...(data.declaration || {}) }, { examen: d.examen, bareme: src.categorie.bareme, classePrecedente: src.classe, id_annee_reference: src.annee?.id });
+    if (d.examen && decl.resultat === 'echec' && dec === 'passage') throw new Error('Résultat d\'examen déclaré « Échec » : le passage n\'est pas possible.');
+    const res = _transaction(db, () => {
+      const si = db.inscriptions.find(i => i.id === src.inscription.id);
+      _annulerPropositions(db, si.id, user);
+      const nouvelle = classe ? _nouvelleInscription(db, d.eleve.id, d.cible.id, classe.id, data.id_salle) : null;
+      if (si.statut === 'inscrit') si.statut = 'termine';                // l'inscription d'origine est close, jamais supprimée ni modifiée autrement
+      if (fin) si.sortie = { type: 'fin_parcours', date: new Date().toISOString().slice(0, 10), motif: motif || 'Passage — fin de cycle dans l\'établissement' };
+      const decision = fin ? 'sortie' : (d.examen && dec === 'passage' ? 'admis' : dec);
+      const declaration = _enregistrerDeclaration(db, { id_eleve: d.eleve.id, type: 'reinscription', id_annee_cible: d.cible.id, ...decl, source_moyenne: src.utilisable ? 'officielle' : null,
+        id_classe_destination: classe?.id ?? null, id_salle_destination: nouvelle?.id_salle ?? null, decision }, user);
+      const trace = _tracerReinscription(db, { id_eleve: d.eleve.id, src: si, id_annee: d.cible.id, id_classe: classe?.id, nouvelle, decision,
+        moyenne: src.utilisable ? round(src.annuel.moyenne, 4) : null, rang: src.utilisable ? src.annuel.rang : null, seuil: d.seuil,
+        decision_calculee: d.proposition, motif, observations: decl.observations, reference: decl.examen?.pv, id_declaration: declaration.id }, user);
+      declaration.id_passage = trace.id;
+      return trace;
+    });
+    save(db);
+    _tracer('REINSCRIPTION', 'CREATE', `${d.eleve.prenom} ${d.eleve.nom} (${d.eleve.matricule}) — ${DECISIONS[res.decision]} : ${src.classe.nom} ${src.annee?.annee} → ${classe ? classe.nom + ' ' + d.cible.annee : 'fin de parcours'}${!conforme ? ' (décision motivée : ' + motif + ')' : ''}`);
+    return res;
+  }
+
+  /**
+   * B. RÉINSCRIRE (RETOUR) — déclaration de résultat COMPLÈTE obligatoire.
+   * data : { id_eleve, id_annee, id_classe_equivalente, decision, id_classe, id_salle, motif,
+   *          declaration: { annee_reference, classe_precedente, etablissement, moyenne_annuelle, bareme, resultat, resultat_detail, decision_proposee, observations, examen } }
+   */
+  function reinscrireRetour(data, user) {
+    const db = load(), dec = data.decision;
+    const d = dossierReinscription(data.id_eleve, data.id_annee);
+    if (!d) throw new Error('Élève introuvable.');
+    if (d.mode !== 'retour') throw new Error(d.mode === 'normal' ? 'Cet élève était inscrit l\'année précédente : utilisez « Réinscrire ».' : `Réinscription de retour impossible. ${d.messages.map(m => m.texte).join(' ')}`.trim());
+    _anneeModifiable(db, d.cible.id);
+    if (!data.declaration) _refus('Réinscription de retour refusée : la déclaration de résultat est obligatoire.');
+    const eq = d.classes_cible.find(c => c.id === +data.id_classe_equivalente);
+    if (!eq) throw new Error('Déclaration des résultats incomplète : indiquez à quelle classe de l\'établissement correspond la classe précédemment fréquentée.');
+    const examen = !!eq.examen || !!data.declaration.classe_examen;
+    const cat = db.categories.find(c => c.id === eq.id_categorie);
+    const decl = _validerDeclaration(db, data.declaration, { retour: true, examen, bareme: cat?.bareme || 20, classePrecedente: { id: null, nom: data.declaration.classe_precedente || eq.nom } });
+    if (!['passage', 'redoublement'].includes(dec)) throw new Error('Choisissez la décision : redoublement ou passage.');
+    if (dec !== decl.decision_proposee) throw new Error('La décision doit correspondre à la décision proposée dans la déclaration des résultats.');
+    if (examen && decl.resultat === 'echec' && dec === 'passage') throw new Error('Résultat d\'examen déclaré « Échec » : le passage n\'est pas possible.');
+    const succ = _successeurs(db, eq, d.cible.id);
+    if (dec === 'passage' && succ.fin_cycle) throw new Error(`${eq.nom} est une fin de cycle : aucune classe supérieure dans l'établissement.`);
+    const permises = dec === 'passage' ? succ.classes : _memeNiveau(db, eq, d.cible.id);
+    const classe = permises.find(c => c.id === +data.id_classe);
+    if (!classe) throw new Error(dec === 'passage' ? (succ.message || 'Choisissez une classe supérieure autorisée par les règles de succession.') : 'Choisissez une classe du même niveau que la classe déclarée.');
+    const src = d.source;
+    const res = _transaction(db, () => {
+      _annulerPropositions(db, src.inscription.id, user);
+      const nouvelle = _nouvelleInscription(db, d.eleve.id, d.cible.id, classe.id, data.id_salle);
+      const declaration = _enregistrerDeclaration(db, { id_eleve: d.eleve.id, type: 'retour', id_annee_cible: d.cible.id, ...decl, id_classe_equivalente: eq.id, source_moyenne: decl.moyenne_annuelle === null ? null : 'declaree',
+        id_classe_destination: classe.id, id_salle_destination: nouvelle.id_salle, decision: dec, annees_absence: d.annees_absence.map(a => a.annee) }, user);
+      const trace = _tracerReinscription(db, { id_eleve: d.eleve.id, src: src.inscription, id_annee: d.cible.id, id_classe: classe.id, nouvelle, decision: 'retour',
+        moyenne: null, source_resultat: 'declare', decision_calculee: dec, motif: data.motif || `Retour — ${LIB_RESULTATS[decl.resultat]}, ${dec === 'passage' ? 'passage' : 'redoublement'} déclaré`,
+        observations: decl.observations, reference: decl.examen?.pv, id_declaration: declaration.id }, user);
+      declaration.id_passage = trace.id;
+      return trace;
+    });
+    save(db);
+    _tracer('REINSCRIPTION', 'CREATE', `${d.eleve.prenom} ${d.eleve.nom} (${d.eleve.matricule}) — retour en ${classe.nom} ${d.cible.annee} (${dec}, résultat déclaré : ${LIB_RESULTATS[decl.resultat]})`);
+    return res;
+  }
+
+  /** Transfert vers un autre établissement : départ enregistré, aucune inscription créée, dossier et historique conservés */
+  function transfererEleve(data, user) {
+    const db = load();
+    const motif = String(data.motif || '').trim(), date = data.date || new Date().toISOString().slice(0, 10);
+    if (motif.length < 3) throw new Error('Le motif du transfert est obligatoire.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date de transfert invalide.');
+    const d = dossierReinscription(data.id_eleve, data.id_annee);
+    if (!d) throw new Error('Élève introuvable.');
+    if (!d.actions.includes('transfert')) throw new Error('Transfert non autorisé pour cet élève. ' + d.messages.filter(m => m.type !== 'info').map(m => m.texte).join(' '));
+    const sortie = { type: 'transfert', date, motif, etablissement: String(data.etablissement || '').trim(), observations: String(data.observations || '').trim() };
+    const res = _transaction(db, () => {
+      let si;
+      if (d.inscriptionCible) {                                          // transfert en cours d'année : l'inscription de l'année sort des effectifs actifs
+        si = db.inscriptions.find(i => i.id === d.inscriptionCible.id);
+        _anneeModifiable(db, si.id_annee);
+        si.statut = 'transfere';
+      } else {                                                           // transfert au lieu d'une réinscription : aucune inscription dans l'année cible
+        si = db.inscriptions.find(i => i.id === d.source.inscription.id);
+        if (si.statut === 'inscrit') si.statut = 'termine';
+      }
+      si.sortie = sortie;
+      _annulerPropositions(db, si.id, user);
+      const src = d.inscriptionCible ? null : d.source;
+      return _tracerReinscription(db, { id_eleve: d.eleve.id, src: si, id_annee: d.cible.id, decision: 'transfert', moyenne: src?.utilisable ? round(src.annuel.moyenne, 4) : null,
+        rang: src?.utilisable ? src.annuel.rang : null, seuil: d.seuil, motif, observations: sortie.observations, transfert: { date, etablissement: sortie.etablissement } }, user);
+    });
+    save(db);
+    _tracer('REINSCRIPTION', 'UPDATE', `${d.eleve.prenom} ${d.eleve.nom} (${d.eleve.matricule}) — transfert le ${date}${sortie.etablissement ? ' vers ' + sortie.etablissement : ''} : ${motif}`);
+    return res;
+  }
+
+  /** Résultats DÉCLARÉS (autre établissement) : stockés à part, marqués « déclaré », jamais utilisés comme résultats officiels */
+  function _antecedent(data) {
+    const a = data || {};
+    const etab = String(a.etablissement || '').trim(); if (etab.length < 2) throw new Error('L\'ancien établissement est obligatoire.');
+    if (a.annee && !/^\d{4}-\d{4}$/.test(String(a.annee).trim())) throw new Error('Dernière année scolaire : format attendu 2024-2025.');
+    const bareme = +a.bareme || 20;
+    let moyenne = null;
+    if (a.moyenne !== undefined && a.moyenne !== null && String(a.moyenne).trim() !== '') {
+      moyenne = Number(String(a.moyenne).replace(',', '.'));
+      if (!isFinite(moyenne) || moyenne < 0 || moyenne > bareme) throw new Error(`Moyenne annuelle déclarée invalide (0 à ${bareme}).`);
+    }
+    if (a.decision && !['passage', 'redoublement', 'admis', 'autre'].includes(a.decision)) throw new Error('Décision antérieure invalide.');
+    return { etablissement: etab, annee: String(a.annee || '').trim(), classe: String(a.classe || '').trim(), moyenne, bareme, decision: a.decision || '', observations: String(a.observations || '').trim().slice(0, 600), source: 'declare' };
+  }
+  function ajouterAntecedent(id_eleve, data) {
+    const db = load(), e = db.eleves.find(x => x.id === +id_eleve); if (!e) throw new Error('Élève introuvable.');
+    const a = { id: (e.antecedents || []).reduce((m, x) => Math.max(m, x.id || 0), 0) + 1, ..._antecedent(data), date_saisie: new Date().toISOString(), par: _acteur() };
+    (e.antecedents = e.antecedents || []).push(a); save(db); return a;
+  }
+  /**
+   * Admission d'un élève venant d'un autre établissement (dossier existant sans historique ici, ou nouveau dossier).
+   * data : { id_eleve | eleve: {…identité}, antecedent: {…déclaré}, id_annee, id_classe, id_salle, observations }
+   */
+  function inscrireEleveExterne(data, user) {
+    const db = load(), id_annee = +(data.id_annee ?? getAnneeVue()?.id);
+    const cible = db.annees_scolaires.find(a => a.id === id_annee); if (!cible) throw new Error('Année scolaire introuvable.');
+    _anneeModifiable(db, id_annee);
+    if (data.id_eleve) { const d = dossierReinscription(data.id_eleve, id_annee); if (!d || d.mode !== 'nouveau') throw new Error('Cet élève a déjà un historique dans l\'établissement : utilisez la réinscription.'); }
+    else exiger('eleves.creer');
+    const ant = data.antecedent ? _antecedent(data.antecedent) : null;
+    const classe = db.classes.find(c => c.id === +data.id_classe && c.id_annee === id_annee);
+    if (!classe) throw new Error('Choisissez une classe de l\'année ' + cible.annee + '.');
+    const res = _transaction(db, () => {
+      const eleve = data.id_eleve ? db.eleves.find(e => e.id === +data.id_eleve) : _creerEleve(db, data.eleve || {});
+      if (ant) (eleve.antecedents = eleve.antecedents || []).push({ id: (eleve.antecedents || []).reduce((m, x) => Math.max(m, x.id || 0), 0) + 1, ...ant, date_saisie: new Date().toISOString(), par: _qui(user) || _acteur() });
+      const nouvelle = _nouvelleInscription(db, eleve.id, id_annee, classe.id, data.id_salle);
+      const p = _tracerReinscription(db, { id_eleve: eleve.id, src: null, id_annee, id_classe: classe.id, nouvelle, decision: 'admission_externe', moyenne: null, source_resultat: ant ? 'declare' : null,
+        antecedent: ant, motif: ant ? `Venant de ${ant.etablissement}` : 'Première inscription', observations: data.observations }, user);
+      return { eleve, inscription: nouvelle, trace: p };
+    });
+    save(db);
+    _tracer('REINSCRIPTION', 'CREATE', `${res.eleve.prenom} ${res.eleve.nom} (${res.eleve.matricule}) — admission en ${classe.nom} ${cible.annee}${ant ? ' (venant de ' + ant.etablissement + ', résultats déclarés)' : ''}`);
+    return res;
+  }
+
+  /** Options de l'établissement : rang_par ('classe' | 'salle'), examen_obligatoire (champs d'examen national obligatoires dans la déclaration) */
+  function setOptionsEtablissement(o = {}) {
+    const db = load(), e = db.ecole;
+    if (o.rang_par !== undefined) { if (!['classe', 'salle'].includes(o.rang_par)) throw new Error('Option de rang invalide.'); e.rang_par = o.rang_par; }
+    if (o.examen_obligatoire !== undefined) e.reinscription = { ...(e.reinscription || {}), examen_obligatoire: !!o.examen_obligatoire };
+    save(db);
+    _tracer('ECOLE', 'UPDATE', `Options : rang par ${e.rang_par === 'salle' ? 'salle' : 'classe (niveau)'} ; champs d'examen ${optionsReinscription().examen_obligatoire ? 'obligatoires' : 'facultatifs'}`);
+    return { rang_par: e.rang_par || 'classe', ...optionsReinscription() };
+  }
+  /** Classes d'examen de l'année : les classes non cochées sont des classes intermédiaires. Conservé à la reconduction. */
+  function setClassesExamen(id_annee, ids) {
+    const db = load(); _anneeModifiable(db, id_annee);
+    const classes = db.classes.filter(c => c.id_annee === +id_annee), set = new Set((ids || []).map(Number));
+    set.forEach(id => { if (!classes.some(c => c.id === id)) throw new Error('Classe d\'une autre année scolaire.'); });
+    classes.forEach(c => { c.examen = set.has(c.id); });
+    save(db); return classes.filter(c => c.examen).length;
+  }
+  /** Recherche d'élèves (matricule exact d'abord, puis matricule / nom / prénom partiels) */
+  function rechercherEleves(q) {
+    const s = norm(q); if (!s) return [];
+    const l = load().eleves, exact = l.filter(e => norm(e.matricule) === s);
+    return [...exact, ...l.filter(e => !exact.includes(e) && (norm(e.matricule).includes(s) || norm(e.nom + ' ' + e.prenom).includes(s) || norm(e.prenom + ' ' + e.nom).includes(s)))].slice(0, 20);
   }
 
   /* ══════════════════════════════════════════════════
@@ -1339,16 +2604,17 @@ const DB = (() => {
   function getAnneeVue() {
     const db = load();
     if (_anneeVueId === undefined) { try { _anneeVueId = +sessionStorage.getItem(_cleVue()) || null; } catch { _anneeVueId = null; } }
-    return (_anneeVueId && db.annees_scolaires.find(a => a.id === _anneeVueId)) || getAnneeActive();
+    return (_anneeVueId && db.annees_scolaires.find(a => a.id === _anneeVueId)) || getAnneeActive() || _anneeReference(db);
   }
   function setAnneeVue(id) {
     _anneeVueId = id ? +id : null;
     try { if (_anneeVueId) sessionStorage.setItem(_cleVue(), String(_anneeVueId)); else sessionStorage.removeItem(_cleVue()); } catch { /* stockage indisponible */ }
     _touch(); _emitAnnee('vue');
   }
-  function consultationSeule() { const v = getAnneeVue(), a = getAnneeActive(); return !!v && (!a || v.id !== a.id); }
+  /** Lecture seule : l'année affichée est clôturée (une année « en préparation » reste modifiable pour être configurée) */
+  function consultationSeule() { const v = getAnneeVue(); return !!v && v.statut === 'cloturee'; }
   function onAnneeChange(fn) { _ecouteursAnnee.add(fn); return () => _ecouteursAnnee.delete(fn); }
-  function _emitAnnee(type) { _ecouteursAnnee.forEach(fn => { try { fn(type, getAnneeVue()); } catch (e) { console.error('[IBK] année', e); } }); }
+  function _emitAnnee(type) { _ecouteursAnnee.forEach(fn => { try { fn(type, getAnneeVue()); } catch (e) { console.error('[GEST SCHOOL] année', e); } }); }
   function _apresChangementAnnee(avant) {
     const apres = getAnneeActive()?.id;
     if (apres !== avant) { _anneeVueId = null; try { sessionStorage.removeItem(_cleVue()); } catch { /* rien */ } _touch(); _emitAnnee('activation'); }
@@ -1384,7 +2650,7 @@ const DB = (() => {
 
   /** Valide les résultats comme DÉFINITIFS (verrouille cours + composition). Retourne { periodes, evaluations, deja, incomplets } */
   function validerResultatsDefinitifs({ id_classe, id_annee, id_periode }) {
-    exiger('resultats.definitifs');
+    exiger('resultats.valider');
     const db = load(), cl = db.classes.find(c => c.id === +id_classe);
     if (!cl) throw new Error('Classe introuvable.');
     if (cl.id_annee !== +id_annee) throw new Error('Cette classe n\'appartient pas à l\'année scolaire demandée.');
@@ -1406,7 +2672,7 @@ const DB = (() => {
   }
   /** Rouvre des résultats définitifs (déverrouille les évaluations) — réservé aux responsables autorisés, motif obligatoire, tracé */
   function rouvrirResultats({ id_classe, id_annee, id_periode, motif }) {
-    exiger('notes.rouvrir');
+    exiger('evaluations.modifier');
     const db = load(), cl = db.classes.find(c => c.id === +id_classe); if (!cl) throw new Error('Classe introuvable.');
     if (String(motif || '').trim().length < 5) throw new Error('Indiquez le motif de la réouverture (5 caractères minimum).');
     _anneeModifiable(db, cl.id_annee);
@@ -1484,7 +2750,7 @@ const DB = (() => {
     clearTimeout(_miroirTimer);
     _miroirTimer = setTimeout(async () => {
       try { if (!_cache) return; await _idbPut('db', { texte: _ser(_cache), saved_at: _cache._saved_at || '', nom: _cache.ecole?.nom || '', date: new Date().toISOString() }, LS_KEY); _miroirOk = true; }
-      catch (e) { _miroirOk = false; console.warn('[IBK] miroir IndexedDB :', e.message); }
+      catch (e) { _miroirOk = false; console.warn('[GEST SCHOOL] miroir IndexedDB :', e.message); }
     }, 500);
   }
   /** Au démarrage : demande le stockage persistant, restaure depuis le miroir si le stockage léger est vide ou plus ancien */
@@ -1527,7 +2793,7 @@ const DB = (() => {
   async function _creerSauvegardeDurable(raison) {
     const texte = texteSauvegarde(), maintenant = new Date();
     const slug = _slugRole(load().ecole?.nom) || 'ecole';
-    const base = `IBK_sauvegarde_${slug}_${_horodatage(maintenant)}_${_slugRole(raison) || 'manuelle'}`;
+    const base = `GESTSCHOOL_sauvegarde_${slug}_${_horodatage(maintenant)}_${_slugRole(raison) || 'manuelle'}`;
     const existants = new Set((await _toutesSauvegardes()).map(x => x.id));
     let id = base, n = 1; while (existants.has(id)) id = `${base}_${++n}`;                 // nom unique : jamais d'écrasement
     const rec = { id, nom: id + '.txt', ecole_id: ECOLE_ID, raison, date: maintenant.toISOString(), taille: texte.length, empreinte: _hash(texte), notes: (load().notes || []).length, eleves: (load().eleves || []).length, texte };
@@ -1536,13 +2802,13 @@ const DB = (() => {
     if (!lu || lu.empreinte !== rec.empreinte || _hash(lu.texte) !== rec.empreinte) throw new Error('La sauvegarde n\'a pas pu être vérifiée après écriture.');
     return rec;
   }
-  async function creerSauvegardeDurable(raison = 'manuelle') { exiger('administration.sauvegardes'); const r = await _creerSauvegardeDurable(raison); _tracer('SAUVEGARDE', 'CREATE', `Sauvegarde ${r.nom} (${r.eleves} élève(s), ${r.notes} note(s))`); return r; }
+  async function creerSauvegardeDurable(raison = 'manuelle') { exiger('sauvegardes.creer'); const r = await _creerSauvegardeDurable(raison); _tracer('SAUVEGARDE', 'CREATE', `Sauvegarde ${r.nom} (${r.eleves} élève(s), ${r.notes} note(s))`); return r; }
   async function getSauvegardesDurables() {
     return (await _toutesSauvegardes()).filter(r => r.ecole_id === ECOLE_ID).map(({ texte, ...m }) => m).sort((a, b) => String(b.date).localeCompare(String(a.date)));
   }
   /** Restaure une sauvegarde permanente ; l'état courant est d'abord sauvegardé (rien n'est jamais perdu) */
   async function restaurerSauvegardeDurable(id) {
-    exiger('administration.sauvegardes');
+    exiger('sauvegardes.modifier');
     const lu = await _lireSauvegarde(id);
     if (!lu || lu.ecole_id !== ECOLE_ID) throw new Error('Sauvegarde introuvable pour cet établissement.');
     if (_hash(lu.texte) !== lu.empreinte) throw new Error('Cette sauvegarde est altérée : restauration refusée.');
@@ -1555,10 +2821,32 @@ const DB = (() => {
     _tracer('SAUVEGARDE', 'UPDATE', `Restauration de ${lu.nom}`);
     return { eleves: (restored.eleves || []).length, notes: (restored.notes || []).length };
   }
-  async function lireSauvegardeDurable(id) { exiger("administration.sauvegardes"); const r = await _lireSauvegarde(id); if (!r || r.ecole_id !== ECOLE_ID) throw new Error("Sauvegarde introuvable."); return r; }
+  async function lireSauvegardeDurable(id) { exiger("sauvegardes.exporter"); const r = await _lireSauvegarde(id); if (!r || r.ecole_id !== ECOLE_ID) throw new Error("Sauvegarde introuvable."); return r; }
   /** Réinitialisation SÛRE : sauvegarde permanente vérifiée d'abord ; en cas d'échec, rien n'est supprimé */
+  /**
+   * REMISE EN ÉTAT COMMERCIALE (compte propriétaire uniquement) : l'installation redevient vierge, comme à la livraison.
+   * Supprimé : établissement (identité, logo, modèles), années, configuration, élèves, notes, comptes (sauf le propriétaire), journal.
+   * Conservé : compte propriétaire (avec son mot de passe actuel), catalogue / utilisations / archives des licences, sauvegardes durables.
+   * Une sauvegarde permanente vérifiée est créée AVANT : en cas d'échec, rien n'est supprimé. Jamais exécutée automatiquement.
+   */
+  async function reinitialiserCommercial(confirmation) {
+    if (!_interne && !estProprietaire()) _refus('Seul le compte propriétaire peut remettre l\'application en état commercial.');
+    if (confirmation !== 'REMISE A ZERO') throw new Error('Confirmation invalide : saisissez exactement REMISE A ZERO.');
+    let sauvegarde;
+    try { sauvegarde = await _creerSauvegardeDurable('remise-etat-commercial'); }
+    catch (e) { throw new Error('Remise à zéro interrompue : la sauvegarde préalable a échoué (' + e.message + '). Aucune donnée n\'a été supprimée.'); }
+    const cur = load(), proprio = (cur.admins || []).find(a => a.proprietaire);
+    const fresh = _seedCommercial();
+    fresh.admins = proprio ? [{ ...proprio, cree_par: null }] : [];
+    ['licences', 'licences_cles', 'licences_archives'].forEach(k => { fresh[k] = cur[k] || []; });
+    ensureSnapshots(fresh); ensureRoles(fresh); migrate24(fresh); migrate25(fresh);
+    try { localStorage.removeItem(LS_BACKUP_KEY); } catch { /* rien */ }
+    _cache = null; _anneeVueId = undefined; save(fresh);
+    _tracer('SYSTEME', 'DELETE', `Remise en état commerciale (sauvegarde préalable : ${sauvegarde.nom})`);
+    return sauvegarde;
+  }
   async function reinitialiser() {
-    exiger('administration.reinitialiser');
+    exiger('systeme.supprimer');
     let sauvegarde;
     try { sauvegarde = await _creerSauvegardeDurable('reinitialisation'); }
     catch (e) { throw new Error('Réinitialisation interrompue : la sauvegarde préalable a échoué (' + e.message + '). Aucune donnée n\'a été supprimée.'); }
@@ -1568,6 +2856,73 @@ const DB = (() => {
   }
   function infoStockage() {
     return { fichier: _fileHandle?.name || null, lie: !!_fileHandle, miroir: _miroirOk, indexedDB: typeof indexedDB !== 'undefined' };
+  }
+
+  /* ══════════════════════════════════════════════════
+     CONFIGURATION DES BULLETINS (Paramétrage → Configuration des bulletins)
+     • niveaux : établissement (ecole.bulletin) → catégorie (categorie.config_bulletin) → classe (classe.config_bulletin) ; le plus précis l'emporte
+     • ne fait que masquer des éléments à l'impression : aucune donnée n'est supprimée ni modifiée
+     • les réglages de catégorie et de classe sont reconduits avec elles d'une année à l'autre
+  ══════════════════════════════════════════════════ */
+  const ELEMENTS_BULLETIN = [
+    ['photo', 'Photo de l\'élève'], ['matricule', 'Matricule'], ['nom', 'Prénom et nom'], ['classe', 'Classe'],
+    ['matieres', 'Tableau des matières'], ['notes', 'Notes (cours, compositions)'], ['coefficients', 'Coefficients'], ['moyennes', 'Moyennes par matière'],
+    ['rang', 'Rangs'], ['appreciations', 'Appréciations'], ['moyenne_generale', 'Moyenne générale'], ['absences', 'Absences'],
+    ['decision', 'Décision de fin d\'année'], ['signatures', 'Signatures']
+  ];
+  const bulletinDefaut = () => Object.fromEntries(ELEMENTS_BULLETIN.map(([k]) => [k, k !== 'absences']));
+  const _optionsBulletin = o => Object.fromEntries(ELEMENTS_BULLETIN.filter(([k]) => o && typeof o[k] === 'boolean').map(([k]) => [k, o[k]]));
+  /** Réglage enregistré à un niveau (null = hérité) */
+  function getConfigBulletinNiveau(niveau, id) {
+    const db = load();
+    if (niveau === 'etablissement') return db.ecole?.bulletin ? { ...db.ecole.bulletin } : null;
+    const src = niveau === 'categorie' ? db.categories.find(c => c.id === +id) : niveau === 'classe' ? db.classes.find(c => c.id === +id) : null;
+    return src?.config_bulletin ? { ...src.config_bulletin } : null;
+  }
+  /** Réglage EFFECTIF pour une classe (ou l'établissement si id_classe est vide) + provenance de chaque option */
+  function getConfigBulletin(id_classe) {
+    const db = load(), md = db.ecole?.modele || {};
+    const cfg = { ...bulletinDefaut(), photo: md.afficher_photo !== false }, source = Object.fromEntries(ELEMENTS_BULLETIN.map(([k]) => [k, 'defaut']));
+    const appliquer = (o, niv) => { if (!o) return; Object.entries(_optionsBulletin(o)).forEach(([k, v]) => { cfg[k] = v; source[k] = niv; }); };
+    appliquer(db.ecole?.bulletin, 'etablissement');
+    const cl = id_classe ? db.classes.find(c => c.id === +id_classe) : null;
+    if (cl) { appliquer(db.categories.find(c => c.id === cl.id_categorie)?.config_bulletin, 'categorie'); appliquer(cl.config_bulletin, 'classe'); }
+    return { ...cfg, _source: source };
+  }
+  /** Enregistre (options) ou supprime (null → retour à l'héritage) le réglage d'un niveau */
+  function setConfigBulletin(niveau, id, options) {
+    const db = load(), opts = options ? { ...bulletinDefaut(), ..._optionsBulletin(options) } : null;
+    let cible, lib;
+    if (niveau === 'etablissement') {
+      if (!opts) delete db.ecole.bulletin; else { db.ecole.bulletin = opts; db.ecole.modele = { ...(db.ecole.modele || {}), afficher_photo: opts.photo }; }
+      lib = 'établissement';
+    } else {
+      cible = niveau === 'categorie' ? db.categories.find(c => c.id === +id) : niveau === 'classe' ? db.classes.find(c => c.id === +id) : null;
+      if (!cible) throw new Error(niveau === 'categorie' || niveau === 'classe' ? 'Élément introuvable.' : 'Niveau de configuration invalide.');
+      _anneeModifiable(db, cible.id_annee);
+      if (opts) cible.config_bulletin = opts; else delete cible.config_bulletin;
+      lib = `${niveau === 'categorie' ? 'catégorie' : 'classe'} « ${cible.nom} »`;
+    }
+    save(db);
+    _tracer('BULLETINS', 'UPDATE', `Configuration des bulletins (${lib}) : ${opts ? 'masqués : ' + (ELEMENTS_BULLETIN.filter(([k]) => !opts[k]).map(([, l]) => l).join(', ') || 'aucun') : 'retour à l\'héritage'}`);
+    return getConfigBulletinNiveau(niveau, id);
+  }
+
+  /* ── Absences (heures) par inscription et par période : affichées sur le bulletin si la colonne est activée ── */
+  const getAbsences = (id_inscription, id_periode) => { const i = getInscriptionById(id_inscription); const a = i?.absences?.[id_periode]; return a ? { ...a } : null; };
+  function setAbsences(id_classe, id_periode, lignes) {
+    const db = load(), cl = db.classes.find(c => c.id === +id_classe); if (!cl) throw new Error('Classe introuvable.');
+    _anneeModifiable(db, cl.id_annee);
+    const p = periodeDeClasse(cl.id, id_periode); if (!p) throw new Error('Période invalide.');
+    const num = v => { if (v === '' || v === null || v === undefined) return 0; const n = Number(String(v).replace(',', '.')); if (!isFinite(n) || n < 0 || n > 2000) throw new Error('Nombre d\'heures d\'absence invalide.'); return n; };
+    const ops = (lignes || []).map(l => {
+      const i = db.inscriptions.find(x => x.id === +l.id_inscription);
+      if (!i || i.id_classe !== cl.id) throw new Error('Élève hors de cette classe.');
+      return { i, j: num(l.justifiees), n: num(l.non_justifiees) };
+    });
+    ops.forEach(({ i, j, n }) => { i.absences = i.absences || {}; if (!j && !n) delete i.absences[p.id]; else i.absences[p.id] = { justifiees: j, non_justifiees: n }; });
+    save(db); _tracer('BULLETINS', 'UPDATE', `Absences saisies : ${cl.nom} — ${p.nom} (${ops.length} élève(s))`);
+    return ops.length;
   }
 
   /* ══════════════════════════════════════════════════
@@ -1589,26 +2944,38 @@ const DB = (() => {
   /* ══════════════════════════════════════════════════
      API : MATIÈRES / AFFECTATIONS
   ══════════════════════════════════════════════════ */
-  function getMatieres()      { return load().matieres; }
+  /** Matières de l'année demandée, ou de l'année affichée par défaut */
+  function getMatieres(id_annee) { return _deLAnnee(load().matieres, _anneeLue(id_annee)); }
   function getMatiereById(id) { return load().matieres.find(m => m.id === +id) || null; }
   function _checkMatiere(db, data, id) {
     if (!data.nom?.trim()) throw new Error('Le nom de la matière est obligatoire.');
-    if (db.matieres.some(m => m.id !== id && norm(m.nom) === norm(data.nom))) throw new Error('Cette matière existe déjà.');
+    if (!db.annees_scolaires.some(a => a.id === +data.id_annee)) throw new Error('Année scolaire invalide : créez ou sélectionnez une année.');
+    if (db.matieres.some(m => m.id !== id && m.id_annee === +data.id_annee && norm(m.nom) === norm(data.nom))) throw new Error('Cette matière existe déjà pour cette année scolaire.');
+    if (data.code && db.matieres.some(m => m.id !== id && m.id_annee === +data.id_annee && m.code && norm(m.code) === norm(data.code))) throw new Error('Ce code de matière est déjà utilisé cette année.');
   }
   function createMatiere(data) {
-    const db = load(); data = { nom: data.nom?.trim() };            // aucun coefficient ici : il est défini à l'affectation à une classe
+    const db = load(); data = { nom: data.nom?.trim(), id_annee: _anneeLue(data.id_annee), ...(data.code ? { code: String(data.code).trim() } : {}) };   // aucun coefficient ici : il est défini à l'affectation à une classe
+    _anneeModifiable(db, data.id_annee);
     _checkMatiere(db, data);
     const rec = { id: nextId(db, 'matieres'), bareme: 20, ...data }; db.matieres.push(rec); save(db); return rec;
   }
   function updateMatiere(id, data) {
     const db = load(); const i = db.matieres.findIndex(m => m.id === +id); if (i < 0) return null;
-    const next = { ...db.matieres[i], ...data, nom: (data.nom ?? db.matieres[i].nom).trim() }; delete next.coefficient;
+    _anneeModifiable(db, db.matieres[i].id_annee);
+    const next = { ...db.matieres[i], ...data, id_annee: db.matieres[i].id_annee, nom: (data.nom ?? db.matieres[i].nom).trim() }; delete next.coefficient;
     _checkMatiere(db, next, +id);
     db.matieres[i] = next; save(db); return next;
   }
   function _cmHasNotes(db, cmId) { return db.notes.some(n => n.id_classe_matiere === cmId); }
+  /** Une matière ne peut être affectée qu'aux classes de SA propre année */
+  function _matiereDeLAnnee(db, id_matiere, cl) {
+    const m = db.matieres.find(x => x.id === +id_matiere); if (!m) throw new Error('Matière introuvable.');
+    if (m.id_annee !== undefined && m.id_annee !== cl.id_annee) throw new Error(`La matière « ${m.nom} » appartient à une autre année scolaire.`);
+    return m;
+  }
   function deleteMatiere(id) {
     const db = load();
+    _anneeModifiable(db, db.matieres.find(m => m.id === +id)?.id_annee);
     const cms = db.classe_matieres.filter(cm => cm.id_matiere === +id);
     if (cms.some(cm => _cmHasNotes(db, cm.id))) throw new Error('Cette matière contient des notes : elle ne peut pas être supprimée.');
     db.classe_matieres = db.classe_matieres.filter(cm => cm.id_matiere !== +id);
@@ -1632,7 +2999,7 @@ const DB = (() => {
     const db = load();
     const cl = db.classes.find(c => c.id === +data.id_classe); if (!cl) throw new Error('Classe introuvable.');
     _anneeModifiable(db, cl.id_annee);
-    if (!db.matieres.some(m => m.id === +data.id_matiere)) throw new Error('Matière introuvable.');
+    _matiereDeLAnnee(db, data.id_matiere, cl);
     if (db.classe_matieres.some(cm => cm.id_classe === cl.id && cm.id_matiere === +data.id_matiere)) throw new Error('Cette matière est déjà affectée à cette classe.');
     const coefficient = _coef(data.coefficient);
     const bareme = db.categories.find(c => c.id === cl.id_categorie).bareme;
@@ -1652,6 +3019,7 @@ const DB = (() => {
     items.forEach(it => {
       const cl = db.classes.find(c => c.id === +it.id_classe); if (!cl) throw new Error('Classe introuvable.');
       _anneeModifiable(db, cl.id_annee);
+      _matiereDeLAnnee(db, id_matiere, cl);
       if (vus.has(cl.id)) throw new Error('Classe sélectionnée en double.'); vus.add(cl.id);
       if (db.classe_matieres.some(cm => cm.id_classe === cl.id && cm.id_matiere === +id_matiere)) throw new Error(`Cette matière est déjà affectée à « ${cl.nom} ».`);
       let coefficient; try { coefficient = _coef(it.coefficient); } catch (e) { throw new Error(`${cl.nom} : ${e.message}`); }
@@ -1691,6 +3059,7 @@ const DB = (() => {
     const cl = db.classes.find(c => c.id === +id_classe); if (!cl) throw new Error('Classe introuvable.');
     _anneeModifiable(db, cl.id_annee);
     const bareme = db.categories.find(c => c.id === cl.id_categorie).bareme;
+    liste.forEach(x => _matiereDeLAnnee(db, x.id_matiere, cl));
     const wanted = new Map(liste.map(x => [+x.id_matiere, _coef(x.coefficient)]));
     const current = db.classe_matieres.filter(cm => cm.id_classe === cl.id);
     current.forEach(cm => { if (!wanted.has(cm.id_matiere) && _cmHasNotes(db, cm.id)) {
@@ -1708,9 +3077,10 @@ const DB = (() => {
   /* ══════════════════════════════════════════════════
      API : TYPES D'ÉVALUATION
   ══════════════════════════════════════════════════ */
-  function getTypesEval(id_cat) {
+  /** Types d'une catégorie (id_cat), sinon de l'année demandée ou de l'année affichée */
+  function getTypesEval(id_cat, id_annee) {
     const l = load().types_evaluation.slice().sort((a, b) => a.id_categorie - b.id_categorie || a.ordre - b.ordre);
-    return id_cat ? l.filter(t => t.id_categorie === +id_cat) : l;
+    return id_cat ? l.filter(t => t.id_categorie === +id_cat) : _deLAnnee(l, _anneeLue(id_annee));
   }
   function getTypeEvalById(id) { return load().types_evaluation.find(t => t.id === +id) || null; }
   function _checkType(db, data, id) {
@@ -1722,19 +3092,23 @@ const DB = (() => {
   function createTypeEval(data) {
     const db = load();
     data = { ...data, nom: data.nom?.trim(), id_categorie: +data.id_categorie, code: data.code || 'autre' }; delete data.coefficient;
+    data.id_annee = db.categories.find(c => c.id === data.id_categorie)?.id_annee;            // le type appartient à l'année de sa catégorie
+    _anneeModifiable(db, data.id_annee);
     _checkType(db, data);
     const ordre = db.types_evaluation.filter(t => t.id_categorie === data.id_categorie).reduce((m, t) => Math.max(m, t.ordre || 0), 0) + 1;
     const rec = { id: nextId(db, 'types_evaluation'), ordre, ...data }; db.types_evaluation.push(rec); save(db); return rec;
   }
   function updateTypeEval(id, data) {
     const db = load(); const i = db.types_evaluation.findIndex(t => t.id === +id); if (i < 0) return null;
+    _anneeModifiable(db, db.types_evaluation[i].id_annee);
     const next = { ...db.types_evaluation[i], ...data, nom: (data.nom ?? db.types_evaluation[i].nom).trim() };
-    next.id_categorie = db.types_evaluation[i].id_categorie; delete next.coefficient;   // le niveau d'un type ne change pas ; aucun poids
+    next.id_categorie = db.types_evaluation[i].id_categorie; next.id_annee = db.types_evaluation[i].id_annee; delete next.coefficient;   // le niveau d'un type ne change pas ; aucun poids
     _checkType(db, next, +id);
     db.types_evaluation[i] = next; save(db); return next;
   }
   function deleteTypeEval(id) {
     const db = load();
+    _anneeModifiable(db, db.types_evaluation.find(t => t.id === +id)?.id_annee);
     if (db.evaluations.some(e => e.id_type_evaluation === +id)) throw new Error('Des évaluations utilisent ce type : suppression impossible.');
     db.types_evaluation = db.types_evaluation.filter(t => t.id !== +id); save(db);
   }
@@ -1765,6 +3139,7 @@ const DB = (() => {
     _anneeModifiable(db, +id_annee);
     const per = db.periodes.find(p => p.id === +id_periode);
     if (!per) throw new Error('Période invalide.');
+    if (per.id_annee !== undefined && per.id_annee !== cl.id_annee) throw new Error('Cette période appartient à une autre année scolaire.');
     if (per.categories?.length && !per.categories.includes(cl.id_categorie)) throw new Error('Cette période ne s\'applique pas au niveau de la classe.');
     const rec = { id: nextId(db, 'evaluations'), id_classe: cl.id, id_annee: +id_annee, id_periode: +id_periode, id_type_evaluation: t.id, statut: 'ouverte', date_creation: new Date().toISOString() };
     db.evaluations.push(rec); save(db); return rec;
@@ -1831,7 +3206,7 @@ const DB = (() => {
    * Enregistre un lot de notes en une seule écriture. Toutes les validations passent avant toute modification.
    * entries : [{ id_classe_matiere, id_inscription, valeur }]  (valeur vide/null = suppression de la note)
    */
-  function saveNotes(id_evaluation, entries) {
+  function saveNotes(id_evaluation, entries, motif) {
     const db = load();
     const ev = db.evaluations.find(e => e.id === +id_evaluation);
     if (!ev) throw new Error('Évaluation introuvable.');
@@ -1857,50 +3232,162 @@ const DB = (() => {
     });
     const index = new Map();
     db.notes.forEach((n, k) => { if (n.id_evaluation === ev.id) index.set(n.id_classe_matiere + '|' + n.id_inscription, k); });
+    // permissions détaillées : saisir une nouvelle note, modifier une note existante, supprimer une note
+    ops.forEach(o => { const k = index.get(o.cm + '|' + o.insc);
+      if (o.v === null) { if (k !== undefined) exiger('notes.supprimer'); }
+      else if (k === undefined) exiger('notes.creer');
+      else if (db.notes[k].valeur !== o.v) exiger('notes.modifier'); });
     const now = new Date().toISOString(); const removed = new Set(); let saved = 0, deleted = 0;
+    const histo = [], qui = _compteSession(db)?.id ?? null, m = String(motif || '').trim().slice(0, 200);
+    const tracer = (n, av, ap) => histo.push({ n: n.id, e: ev.id, cm: n.id_classe_matiere, i: n.id_inscription, av, ap, d: now, p: qui, ...(m ? { m } : {}) });
     ops.forEach(o => {
       const key = o.cm + '|' + o.insc; const k = index.get(key);
-      if (o.v === null) { if (k !== undefined) { removed.add(k); deleted++; } return; }
-      if (k !== undefined) { if (db.notes[k].valeur !== o.v) { db.notes[k] = { ...db.notes[k], valeur: o.v, date_modification: now }; saved++; } }
-      else { index.set(key, db.notes.length); db.notes.push({ id: nextId(db, 'notes'), id_evaluation: ev.id, id_classe_matiere: o.cm, id_inscription: o.insc, valeur: o.v, date_saisie: now, date_modification: now }); saved++; }
+      if (o.v === null) { if (k !== undefined) { removed.add(k); deleted++; tracer(db.notes[k], db.notes[k].valeur, null); } return; }
+      if (k !== undefined) { if (db.notes[k].valeur !== o.v) { tracer(db.notes[k], db.notes[k].valeur, o.v); db.notes[k] = { ...db.notes[k], valeur: o.v, date_modification: now }; saved++; } }
+      else { index.set(key, db.notes.length); const nn = { id: nextId(db, 'notes'), id_evaluation: ev.id, id_classe_matiere: o.cm, id_inscription: o.insc, valeur: o.v, date_saisie: now, date_modification: now }; db.notes.push(nn); tracer(nn, null, o.v); saved++; }
     });
     if (removed.size) db.notes = db.notes.filter((_, k) => !removed.has(k));
+    if (histo.length) { db.historique_notes = [...(db.historique_notes || []), ...histo]; if (db.historique_notes.length > 50000) db.historique_notes = db.historique_notes.slice(-50000); }
     if (saved || deleted) save(db);
     return { saved, deleted };
   }
-  function deleteNote(id) { const db = load(); db.notes = db.notes.filter(n => n.id !== +id); save(db); }
+  function deleteNote(id, motif) {
+    const db = load(), n = db.notes.find(x => x.id === +id); if (!n) return;
+    const ev = db.evaluations.find(e => e.id === n.id_evaluation); if (ev) { _anneeModifiable(db, ev.id_annee); if (ev.statut === 'verrouillee') throw new Error('Cette évaluation est verrouillée.'); }
+    db.historique_notes = [...(db.historique_notes || []), { n: n.id, e: n.id_evaluation, cm: n.id_classe_matiere, i: n.id_inscription, av: n.valeur, ap: null, d: new Date().toISOString(), p: _compteSession(db)?.id ?? null, ...(motif ? { m: String(motif).slice(0, 200) } : {}) }];
+    db.notes = db.notes.filter(x => x.id !== +id); save(db);
+  }
+  /**
+   * Historique des notes, note par note : création, modification (ancienne → nouvelle valeur) et suppression, avec date et auteur.
+   * f : { id_classe, id_periode, id_inscription, id_evaluation, id_annee, limite }
+   */
+  function getHistoriqueNotes(f = {}) {
+    const db = load(), evs = new Map(db.evaluations.map(e => [e.id, e]));
+    const types = new Map(db.types_evaluation.map(t => [t.id, t])), cms = new Map(db.classe_matieres.map(c => [c.id, c])), mats = new Map(db.matieres.map(x => [x.id, x]));
+    const ins = new Map([...db.inscriptions, ...(db.inscriptions_annulees || [])].map(i => [i.id, i])), els = new Map(db.eleves.map(e => [e.id, e]));
+    const l = (db.historique_notes || []).filter(h => { const ev = evs.get(h.e);
+      return (!f.id_evaluation || h.e === +f.id_evaluation) && (!f.id_inscription || h.i === +f.id_inscription)
+        && (!f.id_classe || ev?.id_classe === +f.id_classe) && (!f.id_periode || ev?.id_periode === +f.id_periode) && (!f.id_annee || ev?.id_annee === +f.id_annee); });
+    const out = l.slice().reverse().slice(0, f.limite || 2000).map(h => { const ev = evs.get(h.e), cm = cms.get(h.cm), e = els.get(ins.get(h.i)?.id_eleve);
+      return { id_note: h.n, id_evaluation: h.e, id_inscription: h.i, eleve: e || null, matiere: mats.get(cm?.id_matiere)?.nom || '?', type: types.get(ev?.id_type_evaluation)?.nom || '?', id_periode: ev?.id_periode ?? null,
+        avant: h.av, apres: h.ap, action: h.av === null ? 'creation' : h.ap === null ? 'suppression' : 'modification', date: h.d, par: h.p ? nomCompte(h.p) : 'Système', motif: h.m || '' }; });
+    return out;
+  }
 
   /* ══════════════════════════════════════════════════
      API : UTILISATEURS / JOURNAL / SAUVEGARDES
   ══════════════════════════════════════════════════ */
-  function getAdmins(actif = null) { const db = load(); return actif === null ? db.admins : db.admins.filter(a => a.actif === actif); }
-  function getAdminById(id)  { return load().admins.find(a => a.id === +id) || null; }
-  function getAdminByUser(u) { return load().admins.find(a => a.utilisateur === u) || null; }
-  function createAdmin(data) {
-    const db = load();
-    if (db.admins.find(a => a.utilisateur === data.utilisateur)) throw new Error('Cet identifiant existe déjà.');
-    if (db.admins.find(a => a.email === data.email)) throw new Error('Cet email est déjà utilisé.');
-    const rec = { id: nextId(db, 'admins'), ...data, actif: 1, tentatives: 0, bloque_jusqu: null, date_creation: new Date().toISOString() };
-    db.admins.push(rec); save(db); return rec;
+  /* ── Comptes : vues filtrées selon la hiérarchie (les informations privées d'un supérieur ou d'un pair ne sortent jamais de la couche de données) ── */
+  const CHAMPS_SECRETS = ['mdp_hash', 'mdp_sel', 'mot_de_passe'];
+  function _vueCompte(db, a) {
+    const moi = _compteSession(db), soi = !!moi && moi.id === a.id, gerable = _interne || (!!moi && peutGererCompte(a.id));
+    if (soi || gerable) {
+      const v = { ...a }; CHAMPS_SECRETS.forEach(k => delete v[k]);
+      return { ...v, soi, gerable, cree_par_nom: nomCompte(a.cree_par) };
+    }
+    return { id: a.id, prenom: a.prenom, nom: a.nom, role: a.role, actif: a.actif, prive: true, soi: false, gerable: false };   // informations publiques uniquement
   }
-  function updateAdmin(id, data) { const db = load(); const i = db.admins.findIndex(a => a.id === +id); if (i < 0) return null; db.admins[i] = { ...db.admins[i], ...data }; save(db); return db.admins[i]; }
+  /** Comptes de l'établissement (sans les comptes supprimés), filtrés : détails complets pour soi et ses subordonnés, nom et rôle seulement pour les autres */
+  function getAdmins(actif = null) { const db = load(); return db.admins.filter(a => !a.supprime && (actif === null || a.actif === actif)).map(a => _vueCompte(db, a)); }
+  function getAdminById(id)  { const db = load(), a = db.admins.find(x => x.id === +id); return a ? _vueCompte(db, a) : null; }
+  function getAdminByUser(u) { const db = load(), a = db.admins.find(x => x.utilisateur === u && !x.supprime); return a ? _vueCompte(db, a) : null; }
+  /** Nom affichable d'un compte (journal, traçabilité) — y compris les comptes supprimés */
+  function nomCompte(id) { if (id === null || id === undefined) return ''; const a = load().admins.find(x => x.id === +id); return a ? [a.prenom, a.nom].filter(Boolean).join(' ') || a.utilisateur : 'Système'; }
+
+  const _champsCompte = d => ({
+    prenom: String(d.prenom ?? '').trim(), nom: String(d.nom ?? '').trim(), email: String(d.email ?? '').trim(), tel: String(d.tel ?? '').trim()
+  });
+  function _verifierChamps(db, c, id) {
+    if (!c.prenom || !c.nom) throw new Error('Le prénom et le nom sont obligatoires.');
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw new Error('Adresse e-mail invalide.');
+    if (c.email && db.admins.some(a => a.id !== id && !a.supprime && norm(a.email) === norm(c.email))) throw new Error('Cet e-mail est déjà utilisé.');
+  }
+  /** Création d'un compte : le nouveau compte est SUBORDONNÉ à son créateur ; le rôle attribué ne peut pas dépasser les droits du créateur */
+  function createAdmin(data) {
+    exiger('utilisateurs.creer'); _exigerSuperAdmin('créer un compte utilisateur');
+    const db = load(), c = _champsCompte(data), utilisateur = String(data.utilisateur || '').trim();
+    _verifierChamps(db, c);
+    if (!/^[a-zA-Z0-9._-]{3,30}$/.test(utilisateur)) throw new Error('Identifiant invalide (3 à 30 caractères : lettres, chiffres, point, tiret).');
+    if (db.admins.some(a => norm(a.utilisateur) === norm(utilisateur))) throw new Error('Cet identifiant existe déjà.');
+    const role = _roleAttribuable(db, data.role);
+    _politiqueMdp(data.mot_de_passe);
+    const moi = _compteSession(db);
+    const rec = { id: nextId(db, 'admins'), ...c, utilisateur, role: role.code, actif: 1, tentatives: 0, bloque_jusqu: null,
+      cree_par: moi?.id ?? _racine(db)?.id ?? null, date_creation: new Date().toISOString() };
+    _definirMdp(rec, data.mot_de_passe);
+    db.admins.push(rec); save(db);
+    _tracer('UTILISATEURS', 'CREATE', `Compte « ${utilisateur} » (${c.prenom} ${c.nom}) créé avec le rôle « ${role.nom} »`);
+    return _vueCompte(db, rec);
+  }
+  /**
+   * Modification d'un compte.
+   * • son propre compte : prénom, nom, e-mail, téléphone (jamais son rôle ni son activation ; mot de passe via changerMonMotDePasse)
+   * • un subordonné : profil, rôle (dans la limite de ses propres droits), mot de passe (réinitialisation), activation
+   * • tout autre compte (supérieur, pair, Super Administrateur racine) : refusé
+   */
+  function updateAdmin(id, data) {
+    const db = load(), a = db.admins.find(x => x.id === +id && !x.supprime); if (!a) throw new Error('Compte introuvable.');
+    const moi = _compteSession(db), soi = !!moi && moi.id === a.id;
+    if (!soi && !_interne) {
+      exiger('utilisateurs.modifier'); _exigerSuperAdmin('modifier un compte utilisateur ou ses droits');
+      if (!peutGererCompte(a.id)) _refus(`Accès refusé : le compte « ${a.utilisateur} » n'est pas sous votre responsabilité (vous n'administrez que vos subordonnés).`);
+    }
+    if (soi && ((data.role !== undefined && data.role !== a.role) || data.actif !== undefined)) _refus('Vous ne pouvez pas modifier votre propre rôle ni désactiver votre propre compte.');
+    if (soi && data.mot_de_passe !== undefined) throw new Error('Utilisez « Changer mon mot de passe » (l\'ancien mot de passe est demandé).');
+    const avant = { ...a }, changes = [];
+    const c = _champsCompte({ ...a, ...data }); _verifierChamps(db, c, a.id);
+    ['prenom', 'nom', 'email', 'tel'].forEach(k => { if (data[k] !== undefined && c[k] !== a[k]) { a[k] = c[k]; changes.push(k); } });
+    if (data.role !== undefined && data.role !== a.role) { const r = _roleAttribuable(db, data.role); a.role = r.code; changes.push(`rôle → ${r.nom}`); }
+    if (data.actif !== undefined && !!data.actif !== !!a.actif) {
+      if (!_interne) exiger('utilisateurs.supprimer');
+      a.actif = data.actif ? 1 : 0; changes.push(a.actif ? 'réactivé' : 'désactivé');
+    }
+    if (data.mot_de_passe !== undefined) { _politiqueMdp(data.mot_de_passe); _definirMdp(a, data.mot_de_passe); a.tentatives = 0; a.bloque_jusqu = null; changes.push('mot de passe réinitialisé'); }
+    if (!changes.length) return _vueCompte(db, a);
+    try { save(db); } catch (e) { Object.assign(a, avant); throw e; }
+    _tracer('UTILISATEURS', 'UPDATE', `Compte « ${a.utilisateur} » modifié : ${changes.join(', ')}`);
+    return _vueCompte(db, a);
+  }
+  /** Suppression (logique) d'un subordonné : le compte est désactivé et masqué, ses propres subordonnés passent sous votre responsabilité ; rien n'est effacé */
+  function supprimerAdmin(id) {
+    exiger('utilisateurs.supprimer'); _exigerSuperAdmin('supprimer un compte utilisateur');
+    const db = load(), a = db.admins.find(x => x.id === +id && !x.supprime); if (!a) throw new Error('Compte introuvable.');
+    const moi = _compteSession(db);
+    if (moi && moi.id === a.id) _refus('Vous ne pouvez pas supprimer votre propre compte.');
+    if (!peutGererCompte(a.id)) _refus(`Suppression refusée : le compte « ${a.utilisateur} » n'est pas sous votre responsabilité.`);
+    db.admins.forEach(x => { if (x.cree_par === a.id) x.cree_par = moi?.id ?? a.cree_par; });
+    Object.assign(a, { supprime: true, actif: 0, date_suppression: new Date().toISOString(), supprime_par: moi?.id ?? null });
+    save(db);
+    _tracer('UTILISATEURS', 'DELETE', `Compte « ${a.utilisateur} » (${a.prenom} ${a.nom}) supprimé`);
+  }
+  /** Changement de SON mot de passe (ancien mot de passe obligatoire) */
+  function changerMonMotDePasse(ancien, nouveau) {
+    const db = load(), moi = _compteSession(db); if (!moi) throw new Error('Session expirée : reconnectez-vous.');
+    if (!_verifierMdp(moi, ancien)) { _tracer('SECURITE', 'REFUS', 'Changement de mot de passe : ancien mot de passe incorrect'); throw new Error('Ancien mot de passe incorrect.'); }
+    _politiqueMdp(nouveau);
+    if (_verifierMdp(moi, nouveau)) throw new Error('Le nouveau mot de passe doit être différent de l\'ancien.');
+    _definirMdp(moi, nouveau); save(db);
+    _tracer('UTILISATEURS', 'UPDATE', `Compte « ${moi.utilisateur} » : mot de passe changé par son titulaire`);
+  }
   function loginAttempt(utilisateur, motDePasse) {
     const db = load();
-    const i = db.admins.findIndex(a => a.utilisateur === utilisateur);
-    if (i < 0) return { ok: false, msg: 'Identifiant ou mot de passe incorrect.' };
+    const i = db.admins.findIndex(a => a.utilisateur === utilisateur && !a.supprime);
+    const echec = msg => { _tracer('AUTH', 'LOGIN_ECHEC', `Connexion refusée pour « ${String(utilisateur).slice(0, 40)} » : ${msg}`); return { ok: false, msg }; };
+    if (i < 0) return echec('Identifiant ou mot de passe incorrect.');
     const admin = db.admins[i];
-    if (!admin.actif) return { ok: false, msg: 'Ce compte est désactivé.' };
+    if (!admin.actif) return echec('Ce compte est désactivé.');
     if (admin.bloque_jusqu && new Date() < new Date(admin.bloque_jusqu)) {
       const mins = Math.ceil((new Date(admin.bloque_jusqu) - new Date()) / 60000);
-      return { ok: false, msg: `Compte bloqué. Réessayez dans ${mins} min.` };
+      return echec(`Compte bloqué. Réessayez dans ${mins} min.`);
     }
-    if (admin.mot_de_passe !== motDePasse) {
+    if (!_verifierMdp(admin, motDePasse)) {
       const t = (admin.tentatives || 0) + 1;
-      if (t >= 5) { db.admins[i] = { ...admin, tentatives: 0, bloque_jusqu: new Date(Date.now() + 15 * 60 * 1000).toISOString() }; save(db); return { ok: false, msg: 'Compte bloqué après 5 tentatives. Réessayez dans 15 min.' }; }
-      db.admins[i] = { ...admin, tentatives: t }; save(db); return { ok: false, msg: `Mot de passe incorrect. ${5 - t} tentative(s) restante(s).` };
+      if (t >= 5) { Object.assign(admin, { tentatives: 0, bloque_jusqu: new Date(Date.now() + 15 * 60 * 1000).toISOString() }); save(db); return echec('Compte bloqué après 5 tentatives. Réessayez dans 15 min.'); }
+      admin.tentatives = t; save(db); return echec(`Mot de passe incorrect. ${5 - t} tentative(s) restante(s).`);
     }
-    db.admins[i] = { ...admin, tentatives: 0, bloque_jusqu: null }; save(db);
-    const connecte = { ...db.admins[i], mot_de_passe: undefined, ecole_id: ECOLE_ID };
+    Object.assign(admin, { tentatives: 0, bloque_jusqu: null, derniere_connexion: new Date().toISOString() }); save(db);
+    const { mdp_hash, mdp_sel, mot_de_passe, ...pub } = admin;
+    const connecte = { ...pub, ecole_id: ECOLE_ID };
     setSession(connecte);                                  // la session est ouverte par la couche de données : toutes les opérations sont ensuite contrôlées
     return { ok: true, admin: connecte };
   }
@@ -1917,6 +3404,24 @@ const DB = (() => {
     return rec;
   }
 
+  /**
+   * Réservé à la page de tests (TEST-APPLICATION.html) : repart d'une base de démonstration neuve.
+   * Refusé partout ailleurs : la page doit avoir remplacé le stockage du navigateur par une mémoire temporaire (window.__isole).
+   */
+  function _reinitialiserPourTests() {
+    if (typeof window === 'undefined' || window.__isole !== true) throw new Error('Réservé à la page de tests isolée.');
+    localStorage.clear(); sessionStorage.clear();
+    _cache = null; _session = null; _anneeVueId = undefined; _touch();
+    return load();
+  }
+  /** Vide le journal d'audit (permission « Journal — Vider ») : l'opération elle-même reste tracée */
+  function viderJournal() {
+    exiger('journal.supprimer');
+    const db = load(), n = db.journal.length;
+    db.journal = []; save(db);
+    _tracer('SECURITE', 'DELETE', `Journal d'audit vidé (${n} entrée(s) supprimée(s))`);
+    return n;
+  }
   function getSauvegardes() { return load().sauvegardes; }
   function creerSauvegarde(type = 'manuelle') {
     const db = load();
@@ -2053,12 +3558,16 @@ const DB = (() => {
           moyenne_generale, rang: null, appreciation: appreciation(moyenne_generale, cat.id), nb_saisies, attendu, manquantes, complet: manquantes === 0 && nb_saisies > 0, statut };
       });
 
+      // rangs : dans le niveau (classe) par défaut, ou dans chaque salle (Paramétrage → Configuration des bulletins)
+      const parSalle = db.ecole?.rang_par === 'salle', cleGroupe = e => parSalle ? (e.inscription.id_salle || 0) : 0, groupes = new Map();
+      eleves.forEach(e => { const g = cleGroupe(e); (groupes.get(g) || groupes.set(g, []).get(g)).push(e); });
+      const rangs = getV => { const m = new Map(); groupes.forEach(l => _rangs(l.map(e => ({ id: e.id_inscription, v: getV(e) }))).forEach((r, id) => m.set(id, r))); return m; };
       cms.forEach(cm => {
-        const r = _rangs(eleves.map(e => ({ id: e.id_inscription, v: e.matieres[cm.id].moyenne })));
+        const r = rangs(e => e.matieres[cm.id].moyenne);
         eleves.forEach(e => { e.matieres[cm.id].rang = r.get(e.id_inscription) || null; });
       });
-      const rg = _rangs(eleves.map(e => ({ id: e.id_inscription, v: e.moyenne_generale })));
-      eleves.forEach(e => { e.rang = rg.get(e.id_inscription) || null; });
+      const rg = rangs(e => e.moyenne_generale);
+      eleves.forEach(e => { e.rang = rg.get(e.id_inscription) || null; e.id_salle = e.inscription.id_salle || null; e.effectif_rang = groupes.get(cleGroupe(e)).length; });
 
       const classes_notes = eleves.filter(e => e.moyenne_generale !== null);
       const moys = classes_notes.map(e => e.moyenne_generale);
@@ -2100,8 +3609,9 @@ const DB = (() => {
         return { id_inscription: e.id_inscription, eleve: e.eleve, moyenne, nb_periodes: moys.length, nb_attendu: plist.length, complet, statut, rang: null,
           appreciation: appreciation(moyenne, first.categorie.id), decision: decisionAnnuelle(moyenne, first.categorie.id) };
       });
-      const r = _rangs(annuel.map(a => ({ id: a.id_inscription, v: a.moyenne })));
-      annuel.forEach(a => { a.rang = r.get(a.id_inscription) || null; });
+      const parSalle = load().ecole?.rang_par === 'salle', groupes = new Map();
+      annuel.forEach(a => { a.id_salle = first.eleves.find(x => x.id_inscription === a.id_inscription)?.inscription.id_salle || null; const g = parSalle ? (a.id_salle || 0) : 0; (groupes.get(g) || groupes.set(g, []).get(g)).push(a); });
+      groupes.forEach(l => { const r = _rangs(l.map(a => ({ id: a.id_inscription, v: a.moyenne }))); l.forEach(a => { a.rang = r.get(a.id_inscription) || null; a.effectif_rang = l.length; }); });
       return { periodes, liste_periodes: plist, annuel, categorie: first.categorie, effectif: first.effectif };
     });
   }
@@ -2116,10 +3626,10 @@ const DB = (() => {
     if (!row) return null;
     const trimestres = res.liste_periodes.map(p => {
       const r = res.periodes[p.id].eleves.find(e => e.id_inscription === +id_inscription);
-      return { periode: p, moyenne: r?.moyenne_generale ?? null, rang: r?.rang ?? null, appreciation: r?.appreciation ?? '—', effectif: res.periodes[p.id].effectif, statut: r?.statut || 'vide' };
+      return { periode: p, moyenne: r?.moyenne_generale ?? null, rang: r?.rang ?? null, appreciation: r?.appreciation ?? '—', effectif: r?.effectif_rang ?? res.periodes[p.id].effectif, statut: r?.statut || 'vide' };
     });
     const ann = res.annuel.find(a => a.id_inscription === +id_inscription);
-    return { periode: pr, per, row, trimestres, annuel: ann, effectif: per.effectif, categorie: res.categorie };
+    return { periode: pr, per, row, trimestres, annuel: ann, effectif: row.effectif_rang ?? per.effectif, categorie: res.categorie, salle: row.id_salle ? getSalleById(row.id_salle) : null };
   }
 
   /**
@@ -2145,14 +3655,14 @@ const DB = (() => {
    * - globales : effectif, ont composé, ont la moyenne (moyenne générale ≥ seuil), taux de réussite
    * T = total, F = filles
    */
-  function statistiquesClasse(id_classe, id_annee, id_periode) {
-    return memo(`stats|${id_classe}|${id_annee}|${id_periode}`, () => {
+  function statistiquesClasse(id_classe, id_annee, id_periode, id_salle) {
+    return memo(`stats|${id_classe}|${id_annee}|${id_periode}|${id_salle || ''}`, () => {
       const per = calculerPeriode(id_classe, id_annee, id_periode); if (!per) return null;
       const compo = per.types.find(t => t.code === 'compo') || per.types[per.types.length - 1];
       const seuil = per.seuil;
       const pair = (arr, f) => ({ T: arr.filter(f).length, F: arr.filter(f).filter(e => e.eleve.sexe === 'F').length });
-      const eff = pair(per.eleves, () => true);
-      const base = per.eleves;
+      const base = id_salle ? per.eleves.filter(e => id_salle === 'aucune' ? !e.id_salle : e.id_salle === +id_salle) : per.eleves;
+      const eff = pair(base, () => true);
       const tx = (a, b) => (b ? a / b : null);
       const aCompose = e => compo && e.pts_types[compo.id] > 0;
       const aMoy = e => e.moyenne_generale !== null && round(e.moyenne_generale, 6) >= seuil;
@@ -2175,8 +3685,10 @@ const DB = (() => {
 
       // Répartition des moyennes générales par plages (≥ 7 … ≥ 0 sur 10 · ≥ 14 … ≥ 0 sur 20)
       const tranches = repartitionMoyennes(base.map(e => ({ v: e.moyenne_generale, sexe: e.eleve.sexe })), per.bareme).tranches;
-      return { classe: per.classe, categorie: per.categorie, bareme: per.bareme, seuil, global: g, matieres, tranches,
-        moyenne_classe: per.moyenne_classe, max: per.max, min: per.min };
+      const vals = base.map(e => e.moyenne_generale).filter(v => v !== null);
+      return { classe: per.classe, categorie: per.categorie, bareme: per.bareme, seuil, global: g, matieres, tranches, id_salle: id_salle || null,
+        moyenne_classe: id_salle ? (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null) : per.moyenne_classe,
+        max: id_salle ? (vals.length ? Math.max(...vals) : null) : per.max, min: id_salle ? (vals.length ? Math.min(...vals) : null) : per.min };
     });
   }
 
@@ -2184,12 +3696,12 @@ const DB = (() => {
    * Statistiques de l'ANNÉE d'une classe (moyennes annuelles = moyenne des périodes de la catégorie) : même structure que statistiquesClasse
    * (effectif, ont composé, ont / n'ont pas la moyenne, tranches). « Ont composé » = au moins une composition > 0 sur l'année.
    */
-  function statistiquesAnnuelles(id_classe, id_annee) {
-    return memo(`statsAn|${id_classe}|${id_annee}`, () => {
+  function statistiquesAnnuelles(id_classe, id_annee, id_salle) {
+    return memo(`statsAn|${id_classe}|${id_annee}|${id_salle || ''}`, () => {
       const calc = calculerClasse(id_classe, id_annee); if (!calc) return null;
       const cat = calc.categorie, seuil = cat.seuil;
       const tCompo = Object.values(calc.periodes)[0].types.find(t => t.code === 'compo');
-      const L = calc.annuel.map(a => ({ eleve: a.eleve, v: a.moyenne,
+      const L = calc.annuel.filter(a => !id_salle || (id_salle === 'aucune' ? !a.id_salle : a.id_salle === +id_salle)).map(a => ({ eleve: a.eleve, v: a.moyenne,
         compose: !!tCompo && calc.liste_periodes.some(p => (calc.periodes[p.id].eleves.find(x => x.id_inscription === a.id_inscription)?.totaux_types[tCompo.id] || 0) > 0) }));
       const pair = f => ({ T: L.filter(f).length, F: L.filter(f).filter(x => x.eleve.sexe === 'F').length });
       const eff = pair(() => true), oc = pair(x => x.compose), om = pair(x => x.v !== null && round(x.v, 6) >= seuil);
@@ -2244,7 +3756,7 @@ const DB = (() => {
       }));
       const matieres = [...mat.values()].map(o => ({ nom: o.nom, pct: o.somme / o.n })).sort((a, b) => b.pct - a.pct);
       // évolution par période
-      const evolution = getPeriodesParNumero(id_categorie).map(p => {
+      const evolution = getPeriodesParNumero(id_categorie, id_annee).map(p => {
         let s = 0, n = 0, adm = 0, tot = 0;
         rows.forEach(r => { const pp = Object.values(r.res.periodes).find(x => x.periode.numero === p.numero); if (!pp) return; pp.eleves.forEach(e => {
           if (e.moyenne_generale === null) return; s += pct(e.moyenne_generale, pp.bareme); n++; tot++; if (round(e.moyenne_generale, 6) >= pp.seuil) adm++; }); });
@@ -2282,7 +3794,9 @@ const DB = (() => {
 
   const API = {
     /* Persistance */
-    load, save, reset, exportJSON, exportCSV, exportToTxt, importFromFile, download, migrate,
+    load, save, reset, exportJSON,
+    /** Base complète sérialisée (sauvegarde avant mise à jour de l’application de bureau) */
+    serialiser: () => _ser(load(), true), exportCSV, exportToTxt, importFromFile, download, migrate,
     openFileHandle, restoreFileHandle, reconnectFile, readFromFile, syncToFile, onChange,
     get linked() { return !!_fileHandle; },
     get fileHandle() { return _fileHandle; },
@@ -2291,15 +3805,23 @@ const DB = (() => {
     get revision() { return _rev; },
     /* École / Années / Catégories / Périodes */
     getDocumentsDelivres, ajouterDocumentDelivre,
-    getEcole, updateEcole, getEtablissements, ecoleId, useEcole, ecolePreferee, accesAutorise, creerEtablissement, defaultModele,
+    getEcole, updateEcole, ecoleId, accesAutorise, defaultModele,
     getAnnees, getAnneeActive, getAnneeById, createAnnee, updateAnnee, deleteAnnee,
+    reconduireConfiguration, apercuReconduction, getReconductions, elementsReconduction, ELEMENTS_RECONDUCTION,
     getCategories, getCategorieById, getCategorieDeClasse, createCategorie, updateCategorie, deleteCategorie,
     getPeriodes, getPeriodeById, periodeDeClasse, getPeriodesParNumero, situationLabel, createPeriode, updatePeriode, deletePeriode,
     /* Classes */
     getClasses, getClasseById, createClasse, updateClasse, deleteClasse,
     /* Élèves & inscriptions */
     getEleves, getEleveById, getEleveByMatricule, createEleve, updateEleve, archiverEleve, restaurerEleve,
-    getInscriptions, getInscriptionById, getInscriptionEleve, getEffectif, createInscription, updateInscription,
+    getInscriptions, getInscriptionById, getInscriptionEleve, getEffectif, getNbInscrits, createInscription, updateInscription,
+    terminerConfiguration, etablissementConfigure, MODELES_STRUCTURE, reinitialiserCommercial,
+    estSuperAdmin, estProprietaire, verifierCleLicence, getLicences, getArchivesLicences, licencesRestantes, ajouterCleLicence, modifierCleLicence, supprimerCleLicence,
+    desactiverCleLicence, reactiverCleLicence, revoquerCleLicence, etatLicence, STATUTS_LICENCE, getHistoriqueNotes,
+    annulerInscription, getInscriptionsAnnulees, corrigerDeclaration, analyseRetours, getDoublonsInscriptions, STATUTS_INSCRIPTION,
+    dossierReinscription, reinscrire, reinscrireRetour, transfererEleve, elevesAReinscrire, elevesRetour, getDeclarations, getAnneePrecedente, optionsReinscription, setOptionsEtablissement,
+    RESULTATS_DECLARES, LIB_RESULTATS, classesSuivantes, classesMemeNiveau,
+    getSalles, getSalleById, getEffectifSalle, createSalle, updateSalle, supprimerSalle, changerSalle, inscrireEleveExterne, ajouterAntecedent, setClassesExamen, rechercherEleves, seuilPassage,
     getPassages, getPassageById, peutValiderPassage, getAnneeSuivante, classeSuivante, preparerPassages, creerPassageManuel, modifierPassage, validerPassage, refuserPassage, getParcoursEleve,
     /* Matières */
     getMatieres, getMatiereById, createMatiere, updateMatiere, deleteMatiere,
@@ -2309,14 +3831,16 @@ const DB = (() => {
     getEvaluations, getEvaluationById, findEvaluation, getOrCreateEvaluation, setEvaluationStatut, deleteEvaluation,
     getNotes, getNotesMap, saveNotes, deleteNote,
     /* Admins, journal, sauvegardes */
-    getAdmins, getAdminById, getAdminByUser, createAdmin, updateAdmin, loginAttempt,
-    getJournal, addJournal,
+    getAdmins, getAdminById, getAdminByUser, createAdmin, updateAdmin, supprimerAdmin, changerMonMotDePasse, loginAttempt, nomCompte, peutGererCompte,
+    rolesAttribuables, peutModifierRole, ACTIONS_PERM: ACTIONS,
+    getConfigBulletin, getConfigBulletinNiveau, setConfigBulletin, ELEMENTS_BULLETIN, getAbsences, setAbsences,
+    getJournal, addJournal, viderJournal, _reinitialiserPourTests,
     getSauvegardes, creerSauvegarde, restaurerSauvegarde,
     /* Calculs */
     appreciation, decisionAnnuelle, FORMULES, rangLabel, round, DECISIONS, REFERENCE_SECONDAIRE, defaultDecisions, estPrimaire,
     calculerPeriode, calculerClasse, getSituationEleve, statistiquesClasse, statistiquesAnnuelles, repartitionMoyennes, resumeAnnee, indicateursDashboard
   };
-  API.setSession = setSession; API.getSession = getSession; API.peut = peut; API.peutRole = peutRole; API.exiger = exiger; API.initialiserEtablissement = initialiserEtablissement;
+  API.setSession = setSession; API.getSession = getSession; API.peut = peut; API.peutRole = peutRole; API.exiger = exiger;
   API.getRoles = getRoles; API.getRole = getRole; API.getPermissions = getPermissions; API.createRole = createRole; API.updateRole = updateRole; API.deleteRole = deleteRole;
   API.PERM_LIBELLES = PERM_LIBELLES; API.idPerm = idPerm;
   Object.assign(API, { getAnneeVue, setAnneeVue, consultationSeule, onAnneeChange, getValidationResultats, statutResultats, getValidationsResultats, validerResultatsDefinitifs, rouvrirResultats, classementTop,
@@ -2324,23 +3848,29 @@ const DB = (() => {
 
   /* ── CONTRÔLE D'ACCÈS : chaque opération qui modifie des données exige la permission correspondante (voir PERMISSIONS) ── */
   const GARDES = {
-    createEleve: 'eleves.creer', updateEleve: 'eleves.modifier', archiverEleve: 'eleves.archiver', restaurerEleve: 'eleves.archiver',
-    createClasse: 'classes.gerer', updateClasse: 'classes.gerer', deleteClasse: 'classes.gerer',
-    createInscription: 'inscriptions.gerer', updateInscription: 'inscriptions.gerer',
-    preparerPassages: 'passages.gerer', creerPassageManuel: 'passages.gerer', modifierPassage: 'passages.gerer', validerPassage: 'passages.valider', refuserPassage: 'passages.valider',
-    createMatiere: 'matieres.gerer', updateMatiere: 'matieres.gerer', deleteMatiere: 'matieres.gerer',
-    createClasseMatiere: 'affectations.gerer', affecterMatiere: 'affectations.gerer', updateClasseMatiere: 'affectations.gerer', deleteClasseMatiere: 'affectations.gerer', setAffectationsClasse: 'affectations.gerer',
-    createTypeEval: 'parametrage.configuration', updateTypeEval: 'parametrage.configuration', deleteTypeEval: 'parametrage.configuration',
-    createCategorie: 'parametrage.configuration', updateCategorie: 'parametrage.configuration', deleteCategorie: 'parametrage.configuration',
-    createPeriode: 'parametrage.configuration', updatePeriode: 'parametrage.configuration', deletePeriode: 'parametrage.configuration',
-    updateEcole: 'parametrage.ecole', createAnnee: 'parametrage.annees', updateAnnee: 'parametrage.annees', deleteAnnee: 'parametrage.annees',
-    getOrCreateEvaluation: 'notes.saisir', saveNotes: 'notes.saisir', deleteNote: 'notes.saisir', deleteEvaluation: 'notes.rouvrir',
-    createAdmin: 'administration.utilisateurs', updateAdmin: 'administration.utilisateurs',
-    creerSauvegarde: 'administration.sauvegardes', restaurerSauvegarde: 'administration.sauvegardes', importFromFile: 'administration.sauvegardes',
-    ajouterDocumentDelivre: 'documents.generer'
+    createEleve: 'eleves.creer', updateEleve: 'eleves.modifier', archiverEleve: 'eleves.supprimer', restaurerEleve: 'eleves.supprimer',
+    createClasse: 'classes.creer', updateClasse: 'classes.modifier', deleteClasse: 'classes.supprimer', setClassesExamen: 'classes.modifier',
+    createSalle: 'classes.creer', updateSalle: 'classes.modifier', supprimerSalle: 'classes.supprimer', changerSalle: 'inscriptions.modifier',
+    reinscrireRetour: 'inscriptions.creer', setOptionsEtablissement: 'ecole.modifier',
+    getHistoriqueNotes: 'notes.voir',
+    annulerInscription: 'inscriptions.supprimer', corrigerDeclaration: 'passages.modifier', analyseRetours: 'rapports.voir',
+    reinscrire: 'inscriptions.creer', transfererEleve: 'inscriptions.modifier', inscrireEleveExterne: 'inscriptions.creer', ajouterAntecedent: 'eleves.modifier',
+    createInscription: 'inscriptions.creer', updateInscription: 'inscriptions.modifier',
+    preparerPassages: 'passages.creer', creerPassageManuel: 'passages.creer', modifierPassage: 'passages.modifier', validerPassage: 'passages.valider', refuserPassage: 'passages.valider',
+    createMatiere: 'matieres.creer', updateMatiere: 'matieres.modifier', deleteMatiere: 'matieres.supprimer',
+    createClasseMatiere: 'affectations.creer', affecterMatiere: 'affectations.creer', updateClasseMatiere: 'affectations.modifier', deleteClasseMatiere: 'affectations.supprimer', setAffectationsClasse: 'affectations.modifier',
+    createTypeEval: 'configuration.creer', updateTypeEval: 'configuration.modifier', deleteTypeEval: 'configuration.supprimer',
+    createCategorie: 'configuration.creer', updateCategorie: 'configuration.modifier', deleteCategorie: 'configuration.supprimer',
+    createPeriode: 'configuration.creer', updatePeriode: 'configuration.modifier', deletePeriode: 'configuration.supprimer',
+    updateEcole: 'ecole.modifier', setConfigBulletin: 'ecole.modifier', terminerConfiguration: 'ecole.modifier',
+    createAnnee: 'annees.creer', updateAnnee: 'annees.modifier', deleteAnnee: 'annees.supprimer', reconduireConfiguration: 'annees.creer',
+    getOrCreateEvaluation: 'notes.creer', deleteNote: 'notes.supprimer', deleteEvaluation: 'evaluations.modifier', setAbsences: 'notes.creer',
+    creerSauvegarde: 'sauvegardes.creer', restaurerSauvegarde: 'sauvegardes.modifier', importFromFile: 'sauvegardes.modifier',
+    ajouterDocumentDelivre: 'documents.creer', getJournal: 'journal.voir'
+    // createAdmin, updateAdmin, supprimerAdmin, rôles et saveNotes : contrôles détaillés (hiérarchie, anti-élévation, créer / modifier / supprimer) dans leur code
   };
   Object.entries(GARDES).forEach(([nom, perm]) => { const f = API[nom]; if (typeof f !== 'function') throw new Error('Garde sur une fonction absente : ' + nom); API[nom] = (...a) => { exiger(perm); return f(...a); }; });
-  { const f = API.setEvaluationStatut; API.setEvaluationStatut = (id, statut, ...r) => { exiger(statut === 'verrouillee' ? 'notes.verrouiller' : 'notes.rouvrir'); return f(id, statut, ...r); }; }
-  { const f = API.reset; API.reset = (...a) => { exiger('administration.reinitialiser'); return f(...a); }; }
+  { const f = API.setEvaluationStatut; API.setEvaluationStatut = (id, statut, ...r) => { exiger(statut === 'verrouillee' ? 'notes.valider' : 'evaluations.modifier'); return f(id, statut, ...r); }; }
+  { const f = API.reset; API.reset = (...a) => { exiger('systeme.supprimer'); return f(...a); }; }
   return API;
 })();

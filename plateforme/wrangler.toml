@@ -1,0 +1,22 @@
+# Serveur de la plateforme sur Cloudflare Workers (offre gratuite : 100 000 requêtes par jour, sans carte bancaire).
+# Déploiement : npx wrangler login, puis npm run serveur:deployer (voir GUIDE-MISE-EN-SERVICE.md).
+# Les SECRETS ne sont jamais écrits ici : npx wrangler secret put <NOM>
+#   FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY (compte de service du projet Firebase)
+#   LICENCE_POIVRE, LICENCE_CLE_PRIVEE (KJS-SECRETS-CONFIDENTIEL)
+name = "kjs-plateforme"
+main = "serveur/worker.mjs"
+compatibility_date = "2026-09-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[vars]
+FIREBASE_PROJECT_ID = "gestion-school-58746"
+SUPER_ADMIN_EMAIL = "sacko2120@gmail.com"
+ORIGINES_AUTORISEES = "https://gestion-school-58746.web.app,https://gestion-school-58746.firebaseapp.com"
+CACHE_LECTURES_SECONDES = "60"
+
+[triggers]
+crons = ["0 2 * * *"]
+
+[observability]
+enabled = true

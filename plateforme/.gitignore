@@ -1,0 +1,11 @@
+node_modules/
+functions/node_modules/
+functions/.secret.local
+functions/.env.local
+*.log
+public/mises-a-jour/*/
+!public/mises-a-jour/LISEZMOI.txt
+.firebase/
+tests/.cle-publique-emulateur.pem
+.dev.vars
+.wrangler/

@@ -1,0 +1,100 @@
+{
+  "name": "gestschool",
+  "productName": "GEST SCHOOL",
+  "version": "4.1.0",
+  "description": "Logiciel de gestion scolaire : élèves, inscriptions, notes, bulletins, attestations et rapports",
+  "author": {
+    "name": "SOCIÉTÉ KJS GROUP SARL",
+    "email": "kjsgroup2025@gmail.com"
+  },
+  "license": "UNLICENSED",
+  "private": true,
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "icone": "node build/creer-icone.mjs",
+    "dist": "node build/creer-icone.mjs && electron-builder --win --x64",
+    "test:cloud": "node tests-cloud/tout.mjs",
+    "publier": "node scripts/publier-version.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.10"
+  },
+  "devDependencies": {
+    "electron": "44.6.0",
+    "electron-builder": "26.15.3"
+  },
+  "build": {
+    "appId": "com.kjsgroup.gestschool",
+    "productName": "GEST SCHOOL",
+    "executableName": "GEST-SCHOOL",
+    "copyright": "© 2026 SOCIÉTÉ KJS GROUP SARL",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "enableCookieEncryption": true
+    },
+    "files": [
+      "index.html",
+      "app.css",
+      "app.js",
+      "data.js",
+      "modules/**",
+      "js/**",
+      "lib/**",
+      "assets/**",
+      "licences.html",
+      "GUIDE-PROCEDURES.html",
+      "electron/**",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "GEST SCHOOL",
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "artifactName": "GEST-SCHOOL-${version}-installation.${ext}",
+      "uninstallDisplayName": "GEST SCHOOL",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "GEST-SCHOOL-${version}-portable.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://mises-a-jour.invalid/gestschool",
+        "publishAutoUpdate": true
+      }
+    ]
+  }
+}

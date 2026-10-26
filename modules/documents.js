@@ -119,12 +119,12 @@ const Docs = (() => {
   /** Compatibilité : signatures des rapports */
   function signaturesRapport(ecole, dateIso, opts) { return blocSignatures(ecole, dateIso, opts); }
 
-  /* ── chargement paresseux des bibliothèques d'export : copie LOCALE (dossier lib/) d'abord, puis CDN en secours ── */
-  const CDN = 'https://cdnjs.cloudflare.com/ajax/libs/';
+  /* ── chargement paresseux des bibliothèques d'export : copies LOCALES uniquement (dossier lib/) ;
+        la politique de sécurité de la page interdit tout script distant ── */
   const LIBS = {
-    html2canvas: ['lib/html2canvas.min.js', CDN + 'html2canvas/1.4.1/html2canvas.min.js'],
-    jspdf:       ['lib/jspdf.umd.min.js', CDN + 'jspdf/2.5.1/jspdf.umd.min.js'],
-    exceljs:     ['lib/exceljs.min.js', CDN + 'exceljs/4.4.0/exceljs.min.js']
+    html2canvas: ['lib/html2canvas.min.js'],
+    jspdf:       ['lib/jspdf.umd.min.js'],
+    exceljs:     ['lib/exceljs.min.js']
   };
   const _libs = {};
   const injecter = url => new Promise((res, rej) => {

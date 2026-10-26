@@ -191,7 +191,7 @@
 
 ### ✅ École
 ```
-Nom : Groupe Scolaire Ibrahima Baba Kake
+Nom : 
 Sigle : IBK
 Code : IBK-DIXINN-001
 Adresse : Dixinn-Centre I, Conakry, Guinée
@@ -350,7 +350,7 @@ L'application est prête pour une utilisation en production.
 ---
 
 **IBK SCHOOL v1.0 - Octobre 2026**  
-**Groupe Scolaire Ibrahima Baba Kake**  
+****  
 **Conakry, République de Guinée** 🇬🇳
 
 ---

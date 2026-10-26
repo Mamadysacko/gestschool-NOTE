@@ -447,8 +447,8 @@ const Attestations = (() => {
   function modifier() { S().vue = 'formulaire'; dessiner(); }
 
   const nomFichier = d => `${T().menu}_${nomComplet(d)}`.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\w\-]+/g, '_');
-  const imprimer = () => { const s = S(); Docs.imprimer(`${T().menu} — ${nomComplet(s.donnees)}`, `<div class="rep">${documentHTML(s.donnees, s.ref)}</div>`, CSS + ' @page { size: A4 portrait; margin: 10mm; } .rep{padding:0} .att{margin:0 auto}', { landscape: false }); };
-  const pdf = () => { const s = S(); return Docs.exporterPDF(nomFichier(s.donnees), documentHTML(s.donnees, s.ref), CSS, { landscape: false }); };
+  const imprimer = () => { if (!App.autoriser('documents.imprimer')) return; const s = S(); Docs.imprimer(`${T().menu} — ${nomComplet(s.donnees)}`, `<div class="rep">${documentHTML(s.donnees, s.ref)}</div>`, CSS + ' @page { size: A4 portrait; margin: 10mm; } .rep{padding:0} .att{margin:0 auto}', { landscape: false }); };
+  const pdf = () => { if (!App.autoriser('documents.imprimer')) return; const s = S(); return Docs.exporterPDF(nomFichier(s.donnees), documentHTML(s.donnees, s.ref), CSS, { landscape: false }); };
 
   /* ── enregistrement explicite de l'élève (mode manuel) ── */
   function confirmerEnregistrement(apresGeneration) {

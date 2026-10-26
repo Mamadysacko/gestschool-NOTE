@@ -1,0 +1,25 @@
+{
+  "name": "gestschool-plateforme",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Plateforme cloud KJS GROUP : portail administrateur, licences, installations, versions (Firebase)",
+  "author": "SOCIÉTÉ KJS GROUP SARL",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "emulateurs": "firebase emulators:start --project demo-gestschool",
+    "test": "firebase emulators:exec --project demo-gestschool --only auth,firestore,functions,hosting \"node tests/tout.mjs\"",
+    "deployer": "firebase deploy --only firestore,hosting --project production",
+    "deployer:hebergement": "firebase deploy --only hosting --project production",
+    "test:cloudflare": "firebase emulators:exec --project demo-gestschool --only auth,firestore,hosting \"node scripts/test-cloudflare.mjs\"",
+    "serveur:deployer": "wrangler deploy",
+    "portail:sdk": "node scripts/construire-sdk-portail.mjs"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "5.0.2",
+    "firebase": "12.19.0",
+    "firebase-admin": "14.5.0",
+    "firebase-tools": "15.33.0",
+    "wrangler": "^4.149.0"
+  }
+}

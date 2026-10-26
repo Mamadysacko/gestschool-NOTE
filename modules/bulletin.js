@@ -5,6 +5,8 @@
    matières et coefficients de SA classe, notes, moyennes, rangs et appréciations (moteur DB, jamais recalculés ici).
    Sections : en-tête · titre · identité + photo · tableau des notes · appréciation / moyennes / rang ·
    [dernière période : situation trimestrielle ou semestrielle + situation annuelle] · date et signatures · NB · pied de page.
+   Éléments affichés selon Paramétrage → Configuration des bulletins (classe > catégorie > établissement) ; opts.config force un réglage (aperçu).
+   Masquer un élément ne change que l'impression : les données restent intactes dans la base.
 ═══════════════════════════════════════════════════════════ */
 
 const Bulletin = (() => {
@@ -86,6 +88,9 @@ const Bulletin = (() => {
     const e = DB.getEcole();
     const h = Docs.infoEntete(e), md = h.modele;
     const { periode, per, row, trimestres, annuel, effectif, categorie } = sit;
+    const cfg = opts.config ? { ...DB.getConfigBulletin(cl.id), ...opts.config } : DB.getConfigBulletin(cl.id);
+    const abs = cfg.absences ? DB.getAbsences(insc.id, periode.id) : null;
+    const fh = v => String(v).replace('.', ',');
 
     const finAnnee = trimestres.length > 0 && trimestres[trimestres.length - 1].periode.id === periode.id;     // dernière période de la catégorie
     const situation = DB.situationLabel(categorie.id);
@@ -97,9 +102,12 @@ const Bulletin = (() => {
     const anneeIncomplete = finAnnee && !!annuel && annuel.moyenne !== null && !annuel.complet;
     const libApp = finAnnee ? 'Appréciation Annuelle' : 'Appréciation Générale';
     const valApp = finAnnee ? (anneeOk ? annuel.appreciation : '') : (row.moyenne_generale === null ? '' : row.appreciation);
-    const decision = finAnnee && annuel && annuel.complet && annuel.decision ? `${esc(annuel.decision.libelle)}${annuel.statut === 'definitif' ? '' : ' (proposition)'}` : '';
+    const decision = cfg.decision && finAnnee && annuel && annuel.complet && annuel.decision ? `${esc(annuel.decision.libelle)}${annuel.statut === 'definitif' ? '' : ' (proposition)'}` : '';
     const cmsAff = per.matieres;
     const totalCoef = cmsAff.reduce((a, cm) => a + Number(cm.coefficient), 0);
+    const typesAff = cfg.notes ? per.types : [];
+    const sitCols = [cfg.moyenne_generale, cfg.rang, cfg.appreciations].filter(Boolean).length;      // colonnes des situations périodique / annuelle
+    const ligneMoy = [cfg.notes, cfg.moyenne_generale, cfg.rang].some(Boolean);
     // mm disponibles sur la page : 272 − blocs fixes mesurés (en-tête, titre, identité, indicateurs, signatures, situations) ; lignes ajustées pour que tout tienne sur UNE page
     let fixe = 147 + (finAnnee ? 49 : 0);
     let rh = (262 - fixe) / (cmsAff.length + 1) - 0.4;
@@ -120,44 +128,45 @@ const Bulletin = (() => {
       </tr></table>
       <table style="width:100%;margin-top:3px"><tr>
         <td class="titre"><h1>Bulletin de notes du ${esc(periode.nom)}</h1><h2>Année scolaire ${esc(annee?.annee || '')}</h2>${statutHtml(insc, id_periode)}</td>
-        <td rowspan="2" style="width:30mm;vertical-align:top">${md.afficher_photo ? `<div class="photo-box">${eleve.photo ? `<img src="${eleve.photo}" alt="">` : ''}</div>` : ''}</td></tr>
+        <td rowspan="2" style="width:30mm;vertical-align:top">${cfg.photo ? `<div class="photo-box">${eleve.photo ? `<img src="${eleve.photo}" alt="">` : ''}</div>` : ''}</td></tr>
         <tr><td class="ident" style="vertical-align:bottom">
-        <u>Matricule</u> : ${esc(eleve.matricule)}<br>
-        <u>Prénom et Nom</u> : ${esc(eleve.prenom)} ${esc(String(eleve.nom).toUpperCase())}<br>
-        <u>Classe</u> : ${esc(cl.nom)}${cl.salle ? ' — ' + esc(cl.salle) : ''}</td></tr></table>
-      <table class="notes">
-        <thead><tr><th style="width:5%">N°</th><th style="width:22%">MATIERES</th><th style="width:7%">Coeff</th>
-          ${per.types.map(t => `<th style="width:11%">${typeHead(t)}</th>`).join('')}
-          <th style="width:11%">MOYENNE</th><th style="width:9%">RANG</th><th>APPRECIATION</th></tr></thead>
+        ${cfg.matricule ? `<u>Matricule</u> : ${esc(eleve.matricule)}<br>` : ''}
+        ${cfg.nom ? `<u>Prénom et Nom</u> : ${esc(eleve.prenom)} ${esc(String(eleve.nom).toUpperCase())}<br>` : ''}
+        ${cfg.classe ? `<u>Classe</u> : ${esc(cl.nom)}${sit.salle ? ' — ' + esc(sit.salle.nom) : ''}` : ''}</td></tr></table>
+      ${cfg.matieres ? `<table class="notes">
+        <thead><tr><th style="width:5%">N°</th><th style="width:22%">MATIERES</th>${cfg.coefficients ? '<th style="width:7%">Coeff</th>' : ''}
+          ${typesAff.map(t => `<th style="width:11%">${typeHead(t)}</th>`).join('')}
+          ${cfg.moyennes ? '<th style="width:11%">MOYENNE</th>' : ''}${cfg.rang ? '<th style="width:9%">RANG</th>' : ''}${cfg.appreciations ? '<th>APPRECIATION</th>' : ''}</tr></thead>
         <tbody>
           ${cmsAff.map((cm, i) => { const m = row.matieres[cm.id]; return `<tr>
-            <td class="c">${i + 1}</td><td style="font-weight:700">${esc(cm.nom.toUpperCase())}</td><td class="c">${esc(String(cm.coefficient).replace('.', ','))}</td>
-            ${per.types.map(t => `<td class="c">${m.values[t.id] === null ? '' : fm(m.values[t.id])}</td>`).join('')}
-            <td class="c m">${fm(m.moyenne)}</td>
-            <td class="c">${m.rang ? DB.rangLabel(m.rang) : ''}</td><td>${m.moyenne === null ? '' : esc(m.appreciation)}</td></tr>`; }).join('')}
-          <tr class="tot"><td colspan="2">TOTAL</td><td>${esc(String(totalCoef).replace('.', ','))}</td>
-            ${per.types.map(t => `<td>${row.nb_saisies ? fm(row.totaux_types[t.id]) : ''}</td>`).join('')}
-            <td class="g">${fm(row.moyenne_generale)}</td><td class="g"></td><td class="g"></td></tr>
+            <td class="c">${i + 1}</td><td style="font-weight:700">${esc(cm.nom.toUpperCase())}</td>${cfg.coefficients ? `<td class="c">${esc(String(cm.coefficient).replace('.', ','))}</td>` : ''}
+            ${typesAff.map(t => `<td class="c">${m.values[t.id] === null ? '' : fm(m.values[t.id])}</td>`).join('')}
+            ${cfg.moyennes ? `<td class="c m">${fm(m.moyenne)}</td>` : ''}
+            ${cfg.rang ? `<td class="c">${m.rang ? DB.rangLabel(m.rang) : ''}</td>` : ''}${cfg.appreciations ? `<td>${m.moyenne === null ? '' : esc(m.appreciation)}</td>` : ''}</tr>`; }).join('')}
+          <tr class="tot"><td colspan="2">TOTAL</td>${cfg.coefficients ? `<td>${esc(String(totalCoef).replace('.', ','))}</td>` : ''}
+            ${typesAff.map(t => `<td>${row.nb_saisies ? fm(row.totaux_types[t.id]) : ''}</td>`).join('')}
+            ${cfg.moyennes ? `<td class="g">${cfg.moyenne_generale ? fm(row.moyenne_generale) : ''}</td>` : ''}${cfg.rang ? '<td class="g"></td>' : ''}${cfg.appreciations ? '<td class="g"></td>' : ''}</tr>
         </tbody></table>
-      <div class="legende-tot">TOTAL : somme des notes de cours · somme des notes de composition × coefficient · moyenne générale = (moyenne des cours + 2 × moyenne des compositions) / 3</div>
-      <div class="appgen"><span class="rouge">${libApp} :</span> <b>${esc(valApp)}</b></div>
-      <div class="moy">
-        <span class="g"><span><span class="lab">Moyenne des cours</span> : ${moyType('cours')}</span>
-          <span><span class="lab">Moyenne des compositions</span> : ${moyType('compo')}</span>
-          <span><span class="lab">Moyenne générale</span> : <b>${fm(row.moyenne_generale)}</b>${provisoire}</span></span>
-        <span class="rang">RANG : ${row.rang ? DB.rangLabel(row.rang) : ''} sur ${effectif} élèves</span></div>
-      ${finAnnee ? `
+      ${cfg.notes && cfg.moyenne_generale ? '<div class="legende-tot">TOTAL : somme des notes de cours · somme des notes de composition × coefficient · moyenne générale = (moyenne des cours + 2 × moyenne des compositions) / 3</div>' : ''}` : ''}
+      ${cfg.appreciations ? `<div class="appgen"><span class="rouge">${libApp} :</span> <b>${esc(valApp)}</b></div>` : ''}
+      ${ligneMoy ? `<div class="moy">
+        <span class="g">${cfg.notes ? `<span><span class="lab">Moyenne des cours</span> : ${moyType('cours')}</span>
+          <span><span class="lab">Moyenne des compositions</span> : ${moyType('compo')}</span>` : ''}
+          ${cfg.moyenne_generale ? `<span><span class="lab">Moyenne générale</span> : <b>${fm(row.moyenne_generale)}</b>${provisoire}</span>` : ''}</span>
+        ${cfg.rang ? `<span class="rang">RANG : ${row.rang ? DB.rangLabel(row.rang) : ''} sur ${effectif} élèves</span>` : ''}</div>` : ''}
+      ${cfg.absences ? `<div class="moy"><span><span class="lab">Absences (${esc(periode.nom)})</span> : ${abs ? `${fh(abs.justifiees)} h justifiée(s) · ${fh(abs.non_justifiees)} h non justifiée(s) · total ${fh(abs.justifiees + abs.non_justifiees)} h` : 'aucune absence enregistrée'}</span></div>` : ''}
+      ${finAnnee && sitCols ? `
       <div class="sect">Situation ${situation === 'Semestrielle' ? 'Semestrielle' : situation === 'Trimestrielle' ? 'Trimestrielle' : 'Périodique'}</div>
-      <table class="sit"><thead><tr><th style="width:18%">${libPeriode}</th><th style="width:28%">MOYENNE GENERALE</th><th style="width:16%">RANG</th><th>APPRECIATION</th></tr></thead>
-        <tbody>${trimestres.map(t => `<tr><td>${esc(t.periode.court)}</td><td>${fm(t.moyenne)}</td>
-          <td>${t.rang ? DB.rangLabel(t.rang) : ''}</td><td>${t.moyenne === null ? '' : esc(t.appreciation)}</td></tr>`).join('')}</tbody></table>
+      <table class="sit"><thead><tr><th style="width:18%">${libPeriode}</th>${cfg.moyenne_generale ? '<th style="width:28%">MOYENNE GENERALE</th>' : ''}${cfg.rang ? '<th style="width:16%">RANG</th>' : ''}${cfg.appreciations ? '<th>APPRECIATION</th>' : ''}</tr></thead>
+        <tbody>${trimestres.map(t => `<tr><td>${esc(t.periode.court)}</td>${cfg.moyenne_generale ? `<td>${fm(t.moyenne)}</td>` : ''}
+          ${cfg.rang ? `<td>${t.rang ? DB.rangLabel(t.rang) : ''}</td>` : ''}${cfg.appreciations ? `<td>${t.moyenne === null ? '' : esc(t.appreciation)}</td>` : ''}</tr>`).join('')}</tbody></table>
       <div class="sect">Situation Annuelle</div>
-      <table class="sit ann"><thead><tr><th style="width:28%">MOYENNE</th><th style="width:20%">RANG</th><th>APPRECIATION</th></tr></thead>
-        <tbody>${anneeIncomplete ? '<tr><td colspan="3" class="prov" style="height:6mm">Résultats annuels incomplets : une période ou des notes manquent</td></tr>'
-          : `<tr><td class="v">${anneeOk ? fm(annuel.moyenne) : ''}</td><td>${anneeOk && annuel.rang ? DB.rangLabel(annuel.rang) : ''}</td><td>${anneeOk ? esc(annuel.appreciation) : ''}</td></tr>`}</tbody></table>
-      ${decision ? `<div class="decision"><span class="rouge">Décision :</span> ${decision}</div>` : ''}` : ''}
+      <table class="sit ann"><thead><tr>${cfg.moyenne_generale ? '<th style="width:28%">MOYENNE</th>' : ''}${cfg.rang ? '<th style="width:20%">RANG</th>' : ''}${cfg.appreciations ? '<th>APPRECIATION</th>' : ''}</tr></thead>
+        <tbody>${anneeIncomplete ? `<tr><td colspan="${sitCols}" class="prov" style="height:6mm">Résultats annuels incomplets : une période ou des notes manquent</td></tr>`
+          : `<tr>${cfg.moyenne_generale ? `<td class="v">${anneeOk ? fm(annuel.moyenne) : ''}</td>` : ''}${cfg.rang ? `<td>${anneeOk && annuel.rang ? DB.rangLabel(annuel.rang) : ''}</td>` : ''}${cfg.appreciations ? `<td>${anneeOk ? esc(annuel.appreciation) : ''}</td>` : ''}</tr>`}</tbody></table>` : ''}
+      ${decision ? `<div class="decision"><span class="rouge">Décision :</span> ${decision}</div>` : ''}
       <div class="bas">
-      ${Docs.blocSignatures(e, dateIso, { approbateur: opts.approbateur, hauteur: serre ? 5 : rh < 5.6 ? 7 : 9, compact: true })}
+      ${cfg.signatures ? Docs.blocSignatures(e, dateIso, { approbateur: opts.approbateur, hauteur: serre ? 5 : rh < 5.6 ? 7 : 9, compact: true }) : ''}
       ${md.mention_nb ? `<div class="nb"><b><u>NB :</u></b> <span>${esc(md.mention_nb)}</span></div>` : ''}
       ${h.pied ? `<div class="adr">${esc(h.pied)}</div>` : ''}
       </div>

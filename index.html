@@ -3,12 +3,19 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Gestion Scolaire</title>
-  <link rel="stylesheet" href="app.css?v=2.1" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css" />
-  <meta name="description" content="Application de gestion scolaire multi-établissements" />
+  <!-- Sécurité : aucune ressource distante ; les scripts en ligne restent permis (gestionnaires onclick de l'interface) -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' data: blob:; object-src 'none'; base-uri 'none'" />
+  <title>GEST SCHOOL — Gestion scolaire</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/gest-school-embleme-32.png" />
+  <link rel="icon" type="image/png" sizes="64x64" href="assets/gest-school-embleme-64.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/gest-school-embleme-180.png" />
+  <link rel="stylesheet" href="app.css?v=4.0" />
+  <!-- Police et icônes embarquées (dossier lib/) : l'application fonctionne sans connexion internet -->
+  <link rel="stylesheet" href="lib/fonts/inter.css" />
+  <link rel="stylesheet" href="lib/fontawesome/css/all.min.css" />
+  <meta name="author" content="SOCIÉTÉ KJS GROUP SARL" />
+  <meta name="description" content="GEST SCHOOL — La gestion scolaire, plus simple : élèves, inscriptions, notes, bulletins, attestations et rapports." />
+  <meta name="application-name" content="GEST SCHOOL" />
   <meta name="theme-color" content="#1e3a5f" />
 </head>
 <body>
@@ -18,11 +25,10 @@
 ═══════════════════════════════════════════════ -->
 <div id="splash-screen">
   <div class="splash-content">
-    <div class="splash-logo">
-      <i class="fas fa-graduation-cap"></i>
+    <div class="gs-carte-logo gs-splash">
+      <img src="assets/gest-school-logo.png" alt="GEST SCHOOL — La gestion scolaire, plus simple" />
     </div>
-    <h1>Gestion scolaire</h1>
-    <p>Système de Gestion Scolaire</p>
+    <p class="gs-splash-etab" id="splash-etab"></p>
     <div class="splash-loader">
       <div class="splash-bar"></div>
     </div>
@@ -42,11 +48,13 @@
   </div>
   <div class="auth-container">
     <div class="auth-brand">
-      <div class="auth-logo">
-        <i class="fas fa-graduation-cap"></i>
+      <div class="gs-carte-logo gs-auth">
+        <img src="assets/gest-school-logo.png" alt="GEST SCHOOL — La gestion scolaire, plus simple" />
       </div>
-      <h1>Gestion scolaire</h1>
-      <p>Système de Gestion Scolaire</p>
+      <div class="auth-etab hidden" id="auth-etab">
+        <div class="auth-etab-logo" id="auth-etab-logo"></div>
+        <span id="auth-etab-nom"></span>
+      </div>
     </div>
     <div class="auth-card">
       <div class="auth-card-header">
@@ -54,10 +62,6 @@
         <p>Accédez à votre espace de gestion</p>
       </div>
       <form id="login-form" autocomplete="off">
-        <div class="form-group" id="login-ecole-group" style="display:none">
-          <label for="login-ecole"><i class="fas fa-school"></i> Établissement</label>
-          <select id="login-ecole" class="form-control" onchange="App.choisirEcole(this.value)"></select>
-        </div>
         <div class="form-group">
           <label for="login-user"><i class="fas fa-user"></i> Identifiant</label>
           <input type="text" id="login-user" placeholder="Votre identifiant" required />
@@ -78,7 +82,9 @@
         </button>
       </form>
       <div class="auth-footer">
-        <p><i class="fas fa-shield-alt"></i> Connexion sécurisée — chaque établissement dispose de ses propres données</p>
+        <p><i class="fas fa-shield-alt"></i> Connexion sécurisée à votre établissement</p>
+        <p class="auth-version">GEST SCHOOL · <a href="#" onclick="App.aPropos();return false">À propos</a></p>
+        <p class="auth-editeur"><img src="assets/kjs-group-logo.png" alt="" /> Conçu et développé par <b>SOCIÉTÉ KJS GROUP SARL</b></p>
       </div>
     </div>
   </div>
@@ -92,9 +98,12 @@
   <!-- SIDEBAR -->
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-header">
-      <div class="sidebar-logo">
-        <i class="fas fa-graduation-cap"></i>
-        <span class="sidebar-title">Gestion scolaire</span>
+      <div class="sidebar-logo" title="GEST SCHOOL">
+        <img class="sidebar-embleme" src="assets/gest-school-embleme-64.png" alt="" />
+        <div class="sidebar-marque">
+          <span class="sidebar-title"><b>GEST</b> SCHOOL</span>
+          <span class="sidebar-etab" id="sidebar-etab"></span>
+        </div>
       </div>
       <button class="sidebar-toggle" id="sidebar-toggle" onclick="App.toggleSidebar()">
         <i class="fas fa-bars"></i>
@@ -125,11 +134,6 @@
         <span>Tableau de bord</span>
       </a>
 
-      <a href="#" class="nav-item" data-module="aide" onclick="App.navigate('aide')">
-        <i class="fas fa-life-ring"></i>
-        <span>Centre d'aide</span>
-      </a>
-
       <div class="nav-group" id="nav-scolarite">
         <div class="nav-group-header" onclick="App.toggleNavGroup('scolarite')">
           <div class="nav-group-title">
@@ -142,14 +146,14 @@
           <a href="#" class="nav-sub-item" data-module="scolarite" data-tab="eleves" onclick="App.navigate('scolarite','eleves')">
             <i class="fas fa-user-graduate"></i> Élèves
           </a>
-          <a href="#" class="nav-sub-item" data-module="scolarite" data-tab="classes" onclick="App.navigate('scolarite','classes')">
-            <i class="fas fa-chalkboard"></i> Classes
-          </a>
           <a href="#" class="nav-sub-item" data-module="scolarite" data-tab="inscriptions" onclick="App.navigate('scolarite','inscriptions')">
             <i class="fas fa-clipboard-list"></i> Inscriptions
           </a>
-          <a href="#" class="nav-sub-item" data-module="scolarite" data-tab="passages" onclick="App.navigate('scolarite','passages')">
-            <i class="fas fa-exchange-alt"></i> Passages
+          <a href="#" class="nav-sub-item" data-module="scolarite" data-tab="reinscription" onclick="App.navigate('scolarite','reinscription')">
+            <i class="fas fa-user-check"></i> Réinscription
+          </a>
+
+
           </a>
         </div>
       </div>
@@ -163,12 +167,6 @@
           <i class="fas fa-chevron-right nav-arrow"></i>
         </div>
         <div class="nav-group-body">
-          <a href="#" class="nav-sub-item" data-module="pedagogie" data-tab="matieres" onclick="App.navigate('pedagogie','matieres')">
-            <i class="fas fa-atom"></i> Matières
-          </a>
-          <a href="#" class="nav-sub-item" data-module="pedagogie" data-tab="affectations" onclick="App.navigate('pedagogie','affectations')">
-            <i class="fas fa-project-diagram"></i> Affectation des matières
-          </a>
           <a href="#" class="nav-sub-item" data-module="pedagogie" data-tab="evaluations" onclick="App.navigate('pedagogie','evaluations')">
             <i class="fas fa-tasks"></i> Évaluations
           </a>
@@ -177,6 +175,9 @@
           </a>
           <a href="#" class="nav-sub-item" data-module="pedagogie" data-tab="fiches" onclick="App.navigate('pedagogie','fiches')">
             <i class="fas fa-file-signature"></i> Fiches de notes
+          </a>
+          <a href="#" class="nav-sub-item" data-module="pedagogie" data-tab="historique" onclick="App.navigate('pedagogie','historique')">
+            <i class="fas fa-history"></i> Historique des notes
           </a>
         </div>
       </div>
@@ -217,6 +218,9 @@
           <a href="#" class="nav-sub-item" data-module="resultats" data-tab="palmares" onclick="App.navigate('resultats','palmares')">
             <i class="fas fa-trophy"></i> Palmarès
           </a>
+          <a href="#" class="nav-sub-item" data-module="resultats" data-tab="retours" onclick="App.navigate('resultats','retours')">
+            <i class="fas fa-undo"></i> Retours et interruptions
+          </a>
         </div>
       </div>
 
@@ -229,20 +233,38 @@
           <i class="fas fa-chevron-right nav-arrow"></i>
         </div>
         <div class="nav-group-body">
+          <div class="nav-sub-label">Établissement</div>
           <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="ecole" onclick="App.navigate('parametrage','ecole')">
             <i class="fas fa-building"></i> École
           </a>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="modeles" onclick="App.navigate('parametrage','modeles')">
+            <i class="fas fa-file-invoice"></i> Modèles de documents
+          </a>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="bulletins" onclick="App.navigate('parametrage','bulletins')">
+            <i class="fas fa-file-alt"></i> Configuration des bulletins
+          </a>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="couleurs" onclick="App.navigate('parametrage','couleurs')">
+            <i class="fas fa-palette"></i> Couleurs de l'interface
+          </a>
+          <div class="nav-sub-label">Année scolaire</div>
           <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="annees" onclick="App.navigate('parametrage','annees')">
             <i class="fas fa-calendar"></i> Années scolaires
-          </a>
-          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="categories" onclick="App.navigate('parametrage','categories')">
-            <i class="fas fa-tags"></i> Catégories
           </a>
           <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="periodes" onclick="App.navigate('parametrage','periodes')">
             <i class="fas fa-calendar-check"></i> Périodes
           </a>
-          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="modeles" onclick="App.navigate('parametrage','modeles')">
-            <i class="fas fa-file-invoice"></i> Modèles de documents
+          <div class="nav-sub-label">Structure pédagogique</div>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="classes" onclick="App.navigate('parametrage','classes')">
+            <i class="fas fa-chalkboard"></i> Classes et niveaux
+          </a>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="salles" onclick="App.navigate('parametrage','salles')">
+            <i class="fas fa-door-open"></i> Salles
+          </a>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="matieres" onclick="App.navigate('parametrage','matieres')">
+            <i class="fas fa-atom"></i> Matières et affectations
+          </a>
+          <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="categories" onclick="App.navigate('parametrage','categories')">
+            <i class="fas fa-tags"></i> Catégories
           </a>
           <a href="#" class="nav-sub-item" data-module="parametrage" data-tab="types-eval" onclick="App.navigate('parametrage','types-eval')">
             <i class="fas fa-list-check"></i> Types d'évaluation
@@ -271,8 +293,16 @@
           <a href="#" class="nav-sub-item" data-module="administration" data-tab="sauvegardes" onclick="App.navigate('administration','sauvegardes')">
             <i class="fas fa-database"></i> Sauvegardes
           </a>
+          <a href="#" class="nav-sub-item" data-module="administration" data-tab="licence" data-superadmin="1" onclick="App.navigate('administration','licence')">
+            <i class="fas fa-key"></i> Licence
+          </a>
         </div>
       </div>
+
+      <a href="#" class="nav-item" data-module="aide" onclick="App.navigate('aide')">
+        <i class="fas fa-life-ring"></i>
+        <span>Centre d'aide</span>
+      </a>
     </nav>
 
     <div class="sidebar-bottom">
@@ -336,6 +366,10 @@
           </div>
         </div>
         <hr/>
+        <button onclick="App.monCompte()"><i class="fas fa-user-lock"></i> Mon compte</button>
+        <button onclick="window.open('GUIDE-PROCEDURES.html','_blank')"><i class="fas fa-book"></i> Guide des procédures</button>
+        <button onclick="App.aPropos()"><i class="fas fa-info-circle"></i> À propos de GEST SCHOOL</button>
+        <button id="menu-tests" onclick="window.open('TEST-APPLICATION.html','_blank')"><i class="fas fa-vial"></i> Tester l'application</button>
         <button onclick="App.navigate('parametrage','ecole')"><i class="fas fa-cog"></i> Paramètres</button>
         <button onclick="App.logout()"><i class="fas fa-sign-out-alt"></i> Déconnexion</button>
       </div>
@@ -383,25 +417,27 @@
 <!-- ═══════════════════════════════════════════════
      SCRIPTS
 ═══════════════════════════════════════════════ -->
-<script src="data.js?v=2.3"></script>
-<script src="app.js?v=2.3"></script>
-<script src="modules/documents.js?v=2.3"></script>
-<script src="modules/bulletin.js?v=2.3"></script>
-<script src="modules/graphiques.js?v=2.3"></script>
-<script src="modules/rapports.js?v=2.3"></script>
-<script src="modules/attestations.js?v=2.3"></script>
-<script src="modules/aide-data.js?v=2.3"></script>
-<script src="modules/aide.js?v=2.3"></script>
-<script src="modules/scolarite.js?v=2.3"></script>
-<script src="logo.js?v=2.3"></script>
-<script src="drapeau.js?v=2.3"></script>
-<script src="modules/fiches.js?v=2.3"></script>
-<script src="modules/affectations.js?v=2.3"></script>
-<script src="modules/passages.js?v=2.3"></script>
-<script src="modules/pedagogie.js?v=2.3"></script>
-<script src="modules/statuts.js?v=2.3"></script>
-<script src="modules/resultats.js?v=2.3"></script>
-<script src="modules/parametrage.js?v=2.3"></script>
-<script src="modules/administration.js?v=2.3"></script>
+<script src="data.js?v=4.0"></script>
+<script src="app.js?v=4.0"></script>
+<script src="modules/editeur.js?v=4.0"></script>
+<script src="modules/cloud.js?v=4.1"></script>
+<script src="modules/documents.js?v=4.0"></script>
+<script src="modules/bulletin.js?v=4.0"></script>
+<script src="modules/graphiques.js?v=4.0"></script>
+<script src="modules/rapports.js?v=4.0"></script>
+<script src="modules/attestations.js?v=4.0"></script>
+<script src="modules/aide-data.js?v=4.0"></script>
+<script src="modules/aide.js?v=4.0"></script>
+<script src="modules/scolarite.js?v=4.0"></script>
+
+<script src="modules/fiches.js?v=4.0"></script>
+<script src="modules/affectations.js?v=4.0"></script>
+<script src="modules/reinscription.js?v=4.0"></script>
+<script src="modules/pedagogie.js?v=4.0"></script>
+<script src="modules/statuts.js?v=4.0"></script>
+<script src="modules/resultats.js?v=4.0"></script>
+<script src="modules/parametrage.js?v=4.0"></script>
+<script src="modules/administration.js?v=4.0"></script>
+<script src="modules/assistant.js?v=4.0"></script>
 </body>
 </html>

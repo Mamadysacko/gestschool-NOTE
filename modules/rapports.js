@@ -14,13 +14,15 @@ const Rapports = (() => {
 
   const esc = App.esc;
   const fm = Docs.fmt, pc = Docs.pct;
-  const _f = { annee: null, categorie: '', niveau: '', classe: '', salle: '', periode: 1, type: 'classement', approbateur: '', date: new Date().toISOString().slice(0, 10) };
+  const _f = { annee: null, categorie: '', niveau: '', classe: '', salle: '', periode: 1, type: 'classement', approbateur: '', date: new Date().toISOString().slice(0, 10),
+    rAnnee: 'vue', rDerniere: '', rStatut: '', rDecision: '' };      // filtres propres au rapport « Retours et interruptions »
 
   const TYPES = [
-    { id: 'liste',      label: 'Liste des élèves',       icon: 'fas fa-list-ol',          titre: 'LISTE DES ÉLÈVES PAR CLASSE' },
+    { id: 'liste',      label: 'Liste des élèves',       icon: 'fas fa-list-ol',          titre: 'RÉPERTOIRE DÉTAILLÉ DES ÉLÈVES' },
     { id: 'classement', label: 'Classement par classe',  icon: 'fas fa-sort-numeric-down', titre: 'RAPPORT DE CLASSEMENT PAR CLASSE' },
     { id: 'stat',       label: 'Rapport statistique',    icon: 'fas fa-chart-bar',        titre: 'RAPPORT STATISTIQUE' },
-    { id: 'central',    label: 'Fiche centralisatrice',  icon: 'fas fa-table',            titre: 'FICHE CENTRALISATRICE DES NOTES' }
+    { id: 'central',    label: 'Fiche centralisatrice',  icon: 'fas fa-table',            titre: 'FICHE CENTRALISATRICE DES NOTES' },
+    { id: 'retours',    label: 'Retours et interruptions', icon: 'fas fa-undo',           titre: 'ANALYSE DES RÉINSCRIPTIONS DE RETOUR' }
   ];
 
   const CSS = `
@@ -44,33 +46,67 @@ const Rapports = (() => {
     .rep .pfoot { margin-top: 8px; padding-top: 3px; border-top: 1px solid #888; font: 9px Arial, sans-serif; color: #444; display: flex; justify-content: space-between; }
     .rep table.grid td.l { text-align: left; } .rep .prov { color: #c00000; font-weight: 700; }
     .rep .note { font: italic 10px Arial, sans-serif; margin: 2px 0 6px; }
+    .rep .student-grid { table-layout: fixed; font-size: 9px; }
+    .rep .student-grid th, .rep .student-grid td { padding: 2px 4px; vertical-align: top; overflow-wrap: anywhere; }
+    .rep .student-section { text-align: left; margin: 10px 0 4px; font: 700 11px Arial, sans-serif; }
     @page { @bottom-right { content: 'Page ' counter(page) ' / ' counter(pages); font: 9px Arial; } }`;
 
   /* ── filtres ── */
   const anneeId = () => { if (!_f.annee || _f._vue !== DB.getAnneeVue()?.id) { _f._vue = DB.getAnneeVue()?.id; _f.annee = _f._vue || DB.getAnnees()[0]?.id || null; } return +_f.annee; };
   const niveauDe = c => { const m = /(\d+)/.exec(c.nom); return m ? +m[1] : null; };
-  const lib = c => c.nom + (c.salle ? ' — ' + c.salle : '');
+  /* ── salles : le filtre « Salle » restreint élèves, résultats et statistiques ; les matières restent celles de la classe ── */
+  const salleF = () => _f.salle && _f.salle !== 'aucune' ? DB.getSalleById(+_f.salle) : null;
+  const sf = () => _f.salle || undefined;
+  const dansSalle = r => !_f.salle || (_f.salle === 'aucune' ? !r.id_salle : r.id_salle === +_f.salle);
+  const lib = c => c.nom + (salleF()?.id_classe === c.id ? ' — ' + salleF().nom : _f.salle === 'aucune' ? ' (sans salle)' : '');
+  const effectifF = (cl, id_annee) => DB.getEffectif(cl.id, id_annee, sf());
+  /** Résultats d'une période restreints à la salle (effectif, moyenne de la classe, extrêmes recalculés) */
+  function filtrerPer(per) {
+    if (!_f.salle || !per) return per;
+    const el = per.eleves.filter(dansSalle), v = el.map(e => e.moyenne_generale).filter(x => x !== null);
+    return { ...per, eleves: el, effectif: el.length, avec_resultat: v.length, moyenne_classe: v.length ? v.reduce((a, b) => a + b, 0) / v.length : null, max: v.length ? Math.max(...v) : null, min: v.length ? Math.min(...v) : null };
+  }
+  const periodeF = (id_classe, id_annee, id_periode) => filtrerPer(DB.calculerPeriode(id_classe, id_annee, id_periode));
+  function calcF(id_classe, id_annee) {
+    const c = DB.calculerClasse(id_classe, id_annee); if (!_f.salle || !c) return c;
+    const periodes = {}; Object.keys(c.periodes).forEach(k => { periodes[k] = filtrerPer(c.periodes[k]); });
+    return { ...c, periodes, annuel: c.annuel.filter(dansSalle) };
+  }
+  /** Effectifs par salle d'une classe (le niveau, puis chaque salle) */
+  function effectifsSalles(cl, id_annee) {
+    const ss = DB.getSalles({ id_classe: cl.id }); if (!ss.length || _f.salle) return '';
+    const sans = DB.getNbInscrits(cl.id, id_annee, 'aucune');
+    return ' — ' + ss.map(x => `${esc(x.nom)} : <b>${DB.getNbInscrits(cl.id, id_annee, x.id)}</b>`).join(' · ') + (sans ? ` · sans salle : <b>${sans}</b>` : '');
+  }
   const periodeDe = (cl, numero) => DB.getPeriodes(cl.id_categorie).find(p => p.numero === numero) || null;
   const annuel = () => +_f.periode === 0;
 
   function classesBase() { return DB.getClasses(anneeId()).filter(c => !_f.categorie || c.id_categorie === +_f.categorie); }
   function classesFiltrees() {
-    return classesBase().filter(c => (!_f.niveau || niveauDe(c) === +_f.niveau) && (!_f.salle || (c.salle || '') === _f.salle) && (!_f.classe || c.id === +_f.classe))
+    return classesBase().filter(c => (!_f.niveau || niveauDe(c) === +_f.niveau) && (!salleF() || salleF().id_classe === c.id) && (!_f.classe || c.id === +_f.classe))
       .sort((a, b) => a.id_categorie - b.id_categorie || (niveauDe(a) ?? 99) - (niveauDe(b) ?? 99) || lib(a).localeCompare(lib(b), 'fr'));
   }
 
   function render() {
     const host = document.getElementById('res-content');
+    if (!DB.getAnnees().length) {
+      host.innerHTML = `<div class="gs-vide"><div class="gs-vide-icone"><i class="fas fa-print"></i></div><h3>Aucune donnée à analyser</h3>
+        <p>Les rapports apparaîtront dès qu'une année scolaire, des classes et des élèves seront enregistrés.</p></div>`;
+      return;
+    }
     const ecole = DB.getEcole();
     const base = classesBase();
     const niveaux = [...new Set(base.map(niveauDe).filter(v => v !== null))].sort((a, b) => a - b);
-    const salles = [...new Set(base.map(c => c.salle || '').filter(Boolean))].sort();
-    const groupes = DB.getPeriodesParNumero(_f.categorie ? +_f.categorie : null);
+    if (_f.salle && _f.salle !== 'aucune' && !base.some(c => c.id === salleF()?.id_classe)) _f.salle = '';
+    if (_f.salle === 'aucune' && !_f.classe) _f.salle = '';
+    const salles = _f.classe ? DB.getSalles({ id_classe: +_f.classe }) : DB.getSalles({ id_annee: anneeId() }).filter(x => base.some(c => c.id === x.id_classe));
+    if (_f.categorie && !DB.getCategories(anneeId()).some(c => c.id === +_f.categorie)) { _f.categorie = ''; _f.classe = ''; _f.niveau = ''; }
+    const groupes = DB.getPeriodesParNumero(_f.categorie ? +_f.categorie : null, anneeId());
     if (!annuel() && !groupes.some(g => g.numero === +_f.periode)) _f.periode = groupes[0]?.numero ?? 0;
     if (_f.classe && !classesFiltrees().some(c => c.id === +_f.classe)) _f.classe = '';
     const doc = construire();
     const pStat = perimetre(classesFiltrees().filter(c => annuel() || periodeDe(c, +_f.periode)));
-    setTimeout(() => Statuts.demander(pStat), 150);
+    if (!['retours', 'liste'].includes(_f.type)) setTimeout(() => Statuts.demander(pStat), 150);
 
     host.innerHTML = `
       <div class="filter-bar">
@@ -79,17 +115,17 @@ const Rapports = (() => {
         <label><i class="fas fa-calendar"></i> Année scolaire
           <select class="filter-select" onchange="Rapports.set('annee', this.value)">${DB.getAnnees().map(a => `<option value="${a.id}" ${a.id === anneeId() ? 'selected' : ''}>${a.annee}${a.statut === 'ouverte' ? ' (active)' : ''}</option>`).join('')}</select></label>
         <label><i class="fas fa-layer-group"></i> Catégorie
-          <select class="filter-select" onchange="Rapports.set('categorie', this.value)"><option value="">Toutes</option>${DB.getCategories().map(c => `<option value="${c.id}" ${+_f.categorie === c.id ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select></label>
+          <select class="filter-select" onchange="Rapports.set('categorie', this.value)"><option value="">Toutes</option>${DB.getCategories(anneeId()).map(c => `<option value="${c.id}" ${+_f.categorie === c.id ? 'selected' : ''}>${esc(c.nom)}</option>`).join('')}</select></label>
         ${niveaux.length > 1 ? `<label><i class="fas fa-stairs"></i> Niveau
           <select class="filter-select" onchange="Rapports.set('niveau', this.value)"><option value="">Tous</option>${niveaux.map(n => `<option value="${n}" ${+_f.niveau === n ? 'selected' : ''}>${n}${n === 1 ? 'ère' : 'ème'}</option>`).join('')}</select></label>` : ''}
         <label><i class="fas fa-chalkboard"></i> Classe
           <select class="filter-select" onchange="Rapports.set('classe', this.value)"><option value="">Toutes les classes</option>${classesFiltrees().map(c => `<option value="${c.id}" ${+_f.classe === c.id ? 'selected' : ''}>${esc(lib(c))}</option>`).join('')}</select></label>
         ${salles.length ? `<label><i class="fas fa-door-open"></i> Salle
-          <select class="filter-select" onchange="Rapports.set('salle', this.value)"><option value="">Toutes</option>${salles.map(s => `<option ${_f.salle === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></label>` : ''}
-        <label><i class="fas fa-calendar-check"></i> Période
+          <select class="filter-select" onchange="Rapports.set('salle', this.value)">${App.optionsSalles(anneeId(), _f.classe ? +_f.classe : null, _f.salle)}</select></label>` : ''}
+        ${_f.type === 'retours' ? filtresRetours() : _f.type === 'liste' ? '' : `<label><i class="fas fa-calendar-check"></i> Période
           <select class="filter-select" onchange="Rapports.set('periode', this.value)">
             ${groupes.map(g => `<option value="${g.numero}" ${!annuel() && +_f.periode === g.numero ? 'selected' : ''}>${esc(g.nom)}</option>`).join('')}
-            <option value="0" ${annuel() ? 'selected' : ''}>Année entière (rapport annuel)</option></select></label>
+            <option value="0" ${annuel() ? 'selected' : ''}>Année entière (rapport annuel)</option></select></label>`}
         <label><i class="fas fa-signature"></i> Approbation
           <select class="filter-select" onchange="Rapports.set('approbateur', this.value)">${Docs.optionsApprobation(_f.approbateur)}</select></label>
         <label><i class="fas fa-calendar-day"></i> Date d'édition
@@ -99,23 +135,25 @@ const Rapports = (() => {
         <div style="display:flex;flex-wrap:wrap;gap:.6rem;align-items:center">
           ${TYPES.map(t => `<button class="btn btn-sm ${t.id === _f.type ? 'btn-primary' : 'btn-secondary'}" onclick="Rapports.set('type','${t.id}')"><i class="${t.icon}"></i> ${t.label}</button>`).join('')}
           <span style="flex:1"></span>
-          <button class="btn btn-sm btn-success" onclick="Rapports.imprimer()"><i class="fas fa-print"></i> Imprimer</button>
-          <button class="btn btn-sm btn-danger" onclick="Rapports.exporter('pdf')"><i class="fas fa-file-pdf"></i> PDF</button>
+          ${DB.peut('rapports.imprimer') ? `<button class="btn btn-sm btn-success" onclick="Rapports.imprimer()"><i class="fas fa-print"></i> Imprimer</button>` : ''}
+          ${DB.peut('rapports.exporter') ? `<button class="btn btn-sm btn-danger" onclick="Rapports.exporter('pdf')"><i class="fas fa-file-pdf"></i> PDF</button>
           <button class="btn btn-sm btn-primary" onclick="Rapports.exporter('xlsx')"><i class="fas fa-file-excel"></i> Excel</button>
           <button class="btn btn-sm btn-secondary" onclick="Rapports.exporter('doc')"><i class="fas fa-file-word"></i> Word</button>
-          <button class="btn btn-sm btn-secondary" onclick="Rapports.exporter('csv')"><i class="fas fa-file-csv"></i> CSV</button>
+          <button class="btn btn-sm btn-secondary" onclick="Rapports.exporter('csv')"><i class="fas fa-file-csv"></i> CSV</button>` : ''}
         </div></div>
-      ${Statuts.barre(pStat)}
+      ${_f.type === 'liste' ? `<div class="alert alert-info" style="margin-bottom:.75rem"><i class="fas fa-info-circle"></i><div><strong>Mode d'emploi :</strong> choisissez l'année puis, au besoin, une catégorie, une classe et une salle. Le répertoire présente l'identité, la scolarité et les coordonnées disponibles. Depuis le répertoire, les filtres de classe et de salle sont repris ; la recherche textuelle et le filtre de sexe ne sont pas appliqués au rapport. Vérifiez les filtres avant impression ou export ; les informations personnelles sont à usage administratif.</div></div>` : ''}
+      ${['retours', 'liste'].includes(_f.type) ? '' : Statuts.barre(pStat)}
       ${doc.avertissements.map(a => `<div class="alert alert-warning" style="margin-bottom:.6rem"><i class="fas fa-exclamation-triangle"></i><div>${a}</div></div>`).join('')}
       <style>${Docs.REPORT_CSS}${CSS}</style>
       <div style="overflow:auto;border:1px solid var(--border);border-radius:var(--radius-sm)"><div class="rep" id="rapport-zone">${doc.cover}${doc.body}</div></div>`;
   }
 
   function set(k, v) {
+    if (k === 'annee') { _f.classe = ''; _f.niveau = ''; _f.salle = ''; _f.categorie = ''; App.changerAnneeVue(+v); return; }   // année du filtre = année sélectionnée
     _f[k] = ['periode', 'niveau'].includes(k) ? (v === '' ? '' : +v) : v;
     if (k === 'categorie') { _f.niveau = ''; _f.classe = ''; _f.salle = ''; }
-    if (k === 'annee') { _f.classe = ''; _f.niveau = ''; _f.salle = ''; }
-    if (['niveau', 'salle'].includes(k)) _f.classe = '';
+    if (k === 'niveau') { _f.classe = ''; _f.salle = ''; }
+    if (k === 'classe') _f.salle = '';
     App.busy('Génération du rapport…', render);
   }
 
@@ -158,7 +196,7 @@ const Rapports = (() => {
 
   /** Données annuelles consolidées d'une classe : une entrée par élève, valeurs par période DISTINCTE de la catégorie */
   function donneesAnnuelles(cl) {
-    const calc = DB.calculerClasse(cl.id, anneeId());
+    const calc = calcF(cl.id, anneeId());
     const plist = calc.liste_periodes;
     const dernier = calc.periodes[plist[plist.length - 1].id];
     const lignes = calc.annuel.map(a => {
@@ -221,7 +259,7 @@ const Rapports = (() => {
     const L = classes.map(cl => {
       if (annuel()) { const d = donneesAnnuelles(cl), v = d.lignes.map(l => l.a.moyenne).filter(x => x !== null);
         return { nom: lib(cl), bareme: d.bareme, moy: moyenneDe(v), ok: v.filter(x => reussi(x, d.seuil)).length, n: v.length }; }
-      const per = DB.calculerPeriode(cl.id, annee.id, periodeDe(cl, +_f.periode).id), v = per.eleves.map(e => e.moyenne_generale).filter(x => x !== null);
+      const per = periodeF(cl.id, annee.id, periodeDe(cl, +_f.periode).id), v = per.eleves.map(e => e.moyenne_generale).filter(x => x !== null);
       return { nom: lib(cl), bareme: per.bareme, moy: per.moyenne_classe, ok: v.filter(x => reussi(x, per.seuil)).length, n: v.length };
     });
     return `<div class="page">${entete()}<h1>Synthèse graphique — ${esc(titreRapport)}</h1><p class="sub">Année scolaire ${annee.annee} — ${esc(perLabel)} — comparaison des ${classes.length} classes</p>
@@ -233,32 +271,65 @@ const Rapports = (() => {
   }
   function syntheseListe(classes, annee, perLabel) {
     if (classes.length < 2) return '';
-    const eff = classes.map(cl => DB.getEffectif(cl.id, annee.id)), F = eff.map(l => l.filter(x => x.eleve.sexe === 'F').length);
+    const eff = classes.map(cl => effectifF(cl, annee.id)), F = eff.map(l => l.filter(x => x.eleve.sexe === 'F').length);
     return `<div class="page">${entete()}<h1>Synthèse graphique — Effectifs</h1><p class="sub">Année scolaire ${annee.annee} — ${classes.length} classes</p>
       ${grille(
         Graph.barres({ titre: 'Garçons et filles par classe', labels: classes.map(lib), series: [{ nom: 'Garçons', valeurs: eff.map((l, i) => l.length - F[i]), couleur: '#2563eb' }, { nom: 'Filles', valeurs: F, couleur: '#db2777' }] }),
-        Graph.donut({ titre: 'Effectif total par catégorie', parts: DB.getCategories().map((c, i) => ({ label: c.nom, valeur: classes.reduce((s, cl, k) => s + (cl.id_categorie === c.id ? eff[k].length : 0), 0), couleur: Graph.PAL[i] })) }))}
+        Graph.donut({ titre: 'Effectif total par catégorie', parts: DB.getCategories(anneeId()).map((c, i) => ({ label: c.nom, valeur: classes.reduce((s, cl, k) => s + (cl.id_categorie === c.id ? eff[k].length : 0), 0), couleur: Graph.PAL[i] })) }))}
       ${sign()}${pfoot('Synthèse graphique', annee, perLabel)}</div>`;
   }
 
   /* ════════ 1 · LISTE DES ÉLÈVES ════════ */
   function rapportListe(classes, annee, perLabel) {
     const csv = [];
-    const body = classes.map(cl => {
-      const cat = DB.getCategorieById(cl.id_categorie), eff = DB.getEffectif(cl.id, annee.id), F = eff.filter(x => x.eleve.sexe === 'F').length;
-      eff.forEach((x, i) => csv.push({ classe: lib(cl), numero: i + 1, matricule: x.eleve.matricule, prenom: x.eleve.prenom, nom: x.eleve.nom, sexe: x.eleve.sexe,
-        date_naissance: x.eleve.date_naissance || '', lieu_naissance: x.eleve.lieu_naissance || '', parent: x.eleve.nom_parent || '', telephone: x.eleve.telephone_parent || '' }));
+    const ligneCsv = (e, inscription, numero, classe, salle, statut) => ({
+      numero, matricule: e.matricule || '', prenom: e.prenom || '', nom: e.nom || '',
+      sexe: e.sexe === 'F' ? 'Féminin' : e.sexe === 'M' ? 'Masculin' : '',
+      date_naissance: e.date_naissance || '', lieu_naissance: e.lieu_naissance || '',
+      categorie: classe ? DB.getCategorieById(classe.id_categorie)?.nom || '' : '',
+      classe: classe?.nom || '', salle: salle?.nom || '', statut_eleve: e.actif ? 'Actif' : 'Archivé',
+      statut_inscription: statut, date_inscription: inscription?.date_inscription ? Docs.isoToFr(inscription.date_inscription.slice(0, 10)) : '',
+      parent_tuteur: e.nom_parent || '', telephone_parent: e.telephone_parent || '',
+      nom_pere: e.nom_pere || '', nom_mere: e.nom_mere || '', adresse: e.adresse || ''
+    });
+    const contact = e => [e.nom_pere && `Père : ${e.nom_pere}`, e.nom_mere && `Mère : ${e.nom_mere}`].filter(Boolean).join(' · ') || '—';
+    const naissance = e => [e.date_naissance ? Docs.isoToFr(e.date_naissance) : '', e.lieu_naissance || ''].filter(Boolean).join(' · ') || '—';
+    let body = classes.map(cl => {
+      const cat = DB.getCategorieById(cl.id_categorie), eff = effectifF(cl, annee.id), F = eff.filter(x => x.eleve.sexe === 'F').length;
+      eff.forEach((x, i) => csv.push(ligneCsv(x.eleve, x.inscription, i + 1, cl, x.salle,
+        ({ inscrit: 'Inscrit', termine: 'Terminé', transfere: 'Transféré', abandon: 'Abandon' })[x.inscription.statut] || x.inscription.statut || '')));
       return `<div class="page">${entete()}
         <h1>Liste des élèves — ${esc(lib(cl))} (${esc(cat.nom)})</h1>
-        <p class="sub">Année scolaire ${annee.annee} — Effectif : <b>${eff.length}</b> (garçons ${eff.length - F}, filles ${F})</p>
-        <table class="grid"><thead><tr><th>N°</th><th>Photo</th><th>Matricule</th><th>Prénom</th><th>Nom</th><th>Classe</th><th>Sexe</th><th>Date de naissance</th><th>Lieu</th><th>Parent / contact</th></tr></thead>
-        <tbody>${eff.map((x, i) => `<tr><td class="c">${i + 1}</td><td class="c">${x.eleve.photo ? `<img class="ph" src="${x.eleve.photo}" alt="">` : ''}</td>
-          <td>${esc(x.eleve.matricule)}</td><td>${esc(x.eleve.prenom)}</td><td><b>${esc(String(x.eleve.nom).toUpperCase())}</b></td><td class="c">${esc(lib(cl))}</td><td class="c">${x.eleve.sexe}</td>
-          <td class="c">${x.eleve.date_naissance ? Docs.isoToFr(x.eleve.date_naissance) : ''}</td><td>${esc(x.eleve.lieu_naissance || '')}</td>
-          <td>${esc(x.eleve.nom_parent || '')} ${esc(x.eleve.telephone_parent || '')}</td></tr>`).join('') || '<tr><td colspan="10" class="c">Aucun élève inscrit</td></tr>'}</tbody></table>
+        <p class="sub">Année scolaire ${esc(annee.annee)} — Effectif : <b>${eff.length}</b> (garçons ${eff.length - F}, filles ${F})${effectifsSalles(cl, annee.id)}</p>
+        <div class="student-section">1. Identité et scolarité</div>
+        <table class="grid student-grid"><thead><tr><th>N°</th><th>Matricule</th><th>Nom et prénoms</th><th>Sexe</th><th>Date et lieu de naissance</th><th>Classe / salle</th><th>Statut et date d'inscription</th></tr></thead>
+        <tbody>${eff.map((x, i) => `<tr><td class="c">${i + 1}</td><td>${esc(x.eleve.matricule || '—')}</td>
+          <td><b>${esc(String(x.eleve.nom || '').toUpperCase())}</b> ${esc(x.eleve.prenom || '')}</td><td class="c">${x.eleve.sexe === 'F' ? 'Féminin' : x.eleve.sexe === 'M' ? 'Masculin' : '—'}</td>
+          <td>${esc(naissance(x.eleve))}</td><td>${esc(cl.nom + (x.salle ? ' — ' + x.salle.nom : ''))}</td>
+          <td>${esc(({ inscrit: 'Inscrit', termine: 'Terminé', transfere: 'Transféré', abandon: 'Abandon' })[x.inscription.statut] || x.inscription.statut || '—')} · ${x.inscription.date_inscription ? Docs.isoToFr(x.inscription.date_inscription.slice(0, 10)) : 'date non renseignée'}</td></tr>`).join('') || '<tr><td colspan="7" class="c">Aucun élève inscrit</td></tr>'}</tbody></table>
+        <div class="student-section">2. Coordonnées de la famille et adresse</div>
+        <table class="grid student-grid"><thead><tr><th>N°</th><th>Élève</th><th>Parent / tuteur</th><th>Téléphone du responsable</th><th>Parents</th><th>Adresse</th></tr></thead>
+        <tbody>${eff.map((x, i) => `<tr><td class="c">${i + 1}</td><td>${esc(x.eleve.prenom || '')} ${esc(x.eleve.nom || '')}</td>
+          <td>${esc(x.eleve.nom_parent || '—')}</td><td>${esc(x.eleve.telephone_parent || '—')}</td>
+          <td>${esc(contact(x.eleve))}</td><td>${esc(x.eleve.adresse || '—')}</td></tr>`).join('') || '<tr><td colspan="6" class="c">Aucun contact renseigné</td></tr>'}</tbody></table>
         ${grListe(cl, eff)}
         ${sign()}${pfoot('Liste des élèves', annee, perLabel)}</div>`;
     }).join('');
+    const inscritsAnnee = new Set(classes.flatMap(cl => DB.getEffectif(cl.id, annee.id).map(x => x.eleve.id)));
+    const sansInscription = !_f.classe && !_f.categorie && !_f.niveau && !_f.salle
+      ? DB.getEleves(1).filter(e => !inscritsAnnee.has(e.id))
+        .sort((a, b) => (a.nom + a.prenom).localeCompare(b.nom + b.prenom, 'fr'))
+      : [];
+    if (sansInscription.length) {
+      sansInscription.forEach((e, i) => csv.push(ligneCsv(e, null, i + 1, null, null, 'Hors effectif de l’année')));
+      const rows = sansInscription.map((e, i) => `<tr><td class="c">${i + 1}</td><td>${esc(e.matricule || '—')}</td>
+        <td><b>${esc(String(e.nom || '').toUpperCase())}</b> ${esc(e.prenom || '')}</td><td>${esc(e.sexe === 'F' ? 'Féminin' : e.sexe === 'M' ? 'Masculin' : '—')}</td>
+        <td>${esc(naissance(e))}</td><td>${esc(e.nom_parent || '—')}<br>${esc(e.telephone_parent || '—')}</td><td>${esc(e.adresse || '—')}</td></tr>`).join('');
+      body += `<div class="page">${entete()}<h1>Dossiers actifs hors effectif</h1>
+        <p class="sub">Année scolaire ${esc(annee.annee)} — ${sansInscription.length} dossier(s) actif(s) sans inscription comptée dans l'effectif de l'année affichée. Vérifiez leur situation auprès du secrétariat.</p>
+        <table class="grid student-grid"><thead><tr><th>N°</th><th>Matricule</th><th>Nom et prénoms</th><th>Sexe</th><th>Date et lieu de naissance</th><th>Parent / téléphone</th><th>Adresse</th></tr></thead><tbody>${rows}</tbody></table>
+        ${sign()}${pfoot('Dossiers actifs hors effectif', annee, perLabel)}</div>`;
+    }
     return { body: body + syntheseListe(classes, annee, perLabel), csv, paysage: true };
   }
 
@@ -287,7 +358,7 @@ const Rapports = (() => {
           ${grClassementA(d, rows, moyCl, cl)}
           ${sign()}${pfoot('Classement annuel', annee, perLabel)}</div>`;
       }
-      const per = DB.calculerPeriode(cl.id, annee.id, periodeDe(cl, +_f.periode).id);
+      const per = periodeF(cl.id, annee.id, periodeDe(cl, +_f.periode).id);
       const rows = per.eleves.slice().sort(tri);
       rows.forEach((r, i) => { const o = { classe: lib(cl), numero: i + 1, nom_prenoms: `${r.eleve.nom} ${r.eleve.prenom}` };
         per.types.forEach(t => { o[typeNom(t)] = fm(r.moy_types[t.id]); }); o.moyenne_generale = fm(r.moyenne_generale); o.rang = r.rang ? DB.rangLabel(r.rang) : '';
@@ -319,7 +390,7 @@ const Rapports = (() => {
         lignes = d.lignes.slice().sort((x, y) => tri(x.a, y.a)).map(l => ({ eleve: l.a.eleve, mat: l.mat.map(m => m.moy), total: l.total, moy: l.a.moyenne, rang: l.a.rang, app: l.a.appreciation, prov: !l.a.complet }));
         const mm = d.lignes.map(l => l.a.moyenne).filter(v => v !== null); moyCl = mm.length ? mm.reduce((s, v) => s + v, 0) / mm.length : null;
       } else {
-        const per = DB.calculerPeriode(cl.id, annee.id, periodeDe(cl, +_f.periode).id);
+        const per = periodeF(cl.id, annee.id, periodeDe(cl, +_f.periode).id);
         mats = per.matieres; bareme = per.bareme; seuil = per.seuil; titre = `Fiche centralisatrice — ${per.periode.nom}`; moyCl = per.moyenne_classe;
         lignes = per.eleves.slice().sort(tri).map(r => ({ eleve: r.eleve, mat: mats.map(cm => r.matieres[cm.id].moyenne), total: r.nb_saisies ? r.total_points : null, moy: r.moyenne_generale, rang: r.rang, app: r.appreciation, prov: r.statut !== 'definitif' && r.statut !== 'vide' }));
       }
@@ -388,10 +459,10 @@ const Rapports = (() => {
 
   function rapportStat(classes, annee, perLabel) {
     const csv = [];
-    { const avecEleves = classes.filter(cl => DB.getEffectif(cl.id, annee.id).length); if (avecEleves.length) classes = avecEleves; }   // les classes sans élève n'apportent rien aux statistiques
+    { const avecEleves = classes.filter(cl => effectifF(cl, annee.id).length); if (avecEleves.length) classes = avecEleves; }   // les classes sans élève n'apportent rien aux statistiques
     const e1 = [], blocs = [], graphes = [];
-    const S = classes.map(cl => ({ cl, cat: DB.getCategorieById(cl.id_categorie), st: annuel() ? DB.statistiquesAnnuelles(cl.id, annee.id) : DB.statistiquesClasse(cl.id, annee.id, periodeDe(cl, +_f.periode).id) }));
-    const parCat = DB.getCategories().map(c => ({ c, items: S.filter(x => x.cat.id === c.id) })).filter(g => g.items.length);
+    const S = classes.map(cl => ({ cl, cat: DB.getCategorieById(cl.id_categorie), st: annuel() ? DB.statistiquesAnnuelles(cl.id, annee.id, sf()) : DB.statistiquesClasse(cl.id, annee.id, periodeDe(cl, +_f.periode).id, sf()) }));
+    const parCat = DB.getCategories(anneeId()).map(c => ({ c, items: S.filter(x => x.cat.id === c.id) })).filter(g => g.items.length);
     const nomPer = annuel() ? 'ANNÉE SCOLAIRE' : perLabel.toUpperCase();
     classes.forEach(cl => {
       const cat = DB.getCategorieById(cl.id_categorie);
@@ -425,8 +496,8 @@ const Rapports = (() => {
         }
         return;
       }
-      const per = DB.calculerPeriode(cl.id, annee.id, periodeDe(cl, +_f.periode).id);
-      const st = DB.statistiquesClasse(cl.id, annee.id, per.periode.id);
+      const per = periodeF(cl.id, annee.id, periodeDe(cl, +_f.periode).id);
+      const st = DB.statistiquesClasse(cl.id, annee.id, per.periode.id, sf());
       const notes = per.eleves.filter(x => x.moyenne_generale !== null);
       const g = st.global, echec = { T: notes.length - pair(notes, x => reussi(x.moyenne_generale, per.seuil)).T };
       e1.push({ cl, st, per, notes, echec });
@@ -480,22 +551,98 @@ const Rapports = (() => {
   }
 
   /* ════════ assemblage ════════ */
+  /* ════════ 5 · RETOURS ET INTERRUPTIONS DE SCOLARITÉ ════════
+     Uniquement à partir des inscriptions réellement enregistrées (DB.analyseRetours) : un ancien élève non réinscrit est un « potentiel », jamais un retour confirmé. */
+  function filtresRetours() {
+    const ans = DB.getAnnees().slice().sort((a, b) => String(a.annee).localeCompare(String(b.annee)));
+    const opt = (v, l, cur) => `<option value="${v}" ${String(cur) === String(v) ? 'selected' : ''}>${esc(l)}</option>`;
+    return `<label><i class="fas fa-undo"></i> Année de retour
+        <select class="filter-select" onchange="Rapports.set('rAnnee', this.value)">${opt('vue', 'Année sélectionnée', _f.rAnnee)}${opt('toutes', 'Toutes les années', _f.rAnnee)}${ans.map(a => opt(a.id, a.annee, _f.rAnnee)).join('')}</select></label>
+      <label><i class="fas fa-history"></i> Dernière inscription
+        <select class="filter-select" onchange="Rapports.set('rDerniere', this.value)">${opt('', 'Toutes', _f.rDerniere)}${ans.map(a => opt(a.id, a.annee, _f.rDerniere)).join('')}</select></label>
+      <label><i class="fas fa-folder-open"></i> Statut du dossier
+        <select class="filter-select" onchange="Rapports.set('rStatut', this.value)">${opt('', 'Tous', _f.rStatut)}${opt('complet', 'Déclaration complète', _f.rStatut)}${opt('incomplet', 'Dossier incomplet', _f.rStatut)}${opt('potentiel', 'Potentiel (non réinscrit)', _f.rStatut)}</select></label>
+      <label><i class="fas fa-gavel"></i> Décision
+        <select class="filter-select" onchange="Rapports.set('rDecision', this.value)">${opt('', 'Toutes', _f.rDecision)}${opt('passage', 'Passage (niveau supérieur)', _f.rDecision)}${opt('redoublement', 'Redoublement', _f.rDecision)}</select></label>`;
+  }
+  function filtresAnalyse() {
+    const specifique = _f.rAnnee && !['vue', 'toutes'].includes(String(_f.rAnnee)) ? +_f.rAnnee : null;
+    return { id_annee_retour: _f.rAnnee === 'toutes' ? '' : (specifique || anneeId()), id_annee_cible: specifique || anneeId(), id_annee_derniere: _f.rDerniere || '',
+      id_categorie: _f.categorie || '', id_classe: _f.classe || '', id_salle: _f.salle && _f.salle !== 'aucune' ? +_f.salle : '', statut: _f.rStatut || '', decision: _f.rDecision || '' };
+  }
+  function rapportRetours(annee) {
+    const fa = filtresAnalyse(), A = DB.analyseRetours(fa), I = A.indicateurs;
+    const perLabel = _f.rAnnee === 'toutes' ? 'Toutes les années de retour' : 'Année de retour ' + (A.cible?.annee || annee.annee);
+    const libCS = (c, s) => c ? c.nom + (s ? ' — ' + s.nom : '') : '—';
+    const decLib = r => r.decision === 'passage' ? 'Passage' : r.decision === 'redoublement' ? 'Redoublement'
+      : r.niveau === 'superieur' ? 'Niveau supérieur (d\'après les classes)' : r.niveau === 'meme' ? 'Même niveau (d\'après les classes)' : r.niveau === 'inferieur' ? 'Niveau inférieur' : '—';
+    const portee = [fa.id_annee_derniere && 'dernière inscription ' + DB.getAnneeById(fa.id_annee_derniere)?.annee, _f.classe && 'classe ' + DB.getClasseById(_f.classe)?.nom,
+      _f.categorie && !_f.classe && 'catégorie ' + DB.getCategorieById(_f.categorie)?.nom, fa.id_salle && 'salle ' + DB.getSalleById(fa.id_salle)?.nom,
+      fa.statut && 'statut ' + ({ complet: 'déclaration complète', incomplet: 'dossier incomplet', potentiel: 'potentiel' })[fa.statut], fa.decision && 'décision ' + fa.decision].filter(Boolean).join(' · ');
+    const ind = [
+      ['Anciens élèves susceptibles d\'être de retour (non réinscrits en ' + esc(A.cible?.annee || '—') + ')', I.potentiels, 'potentiels : jamais comptés comme retours confirmés'],
+      ['Reprises après interruption (inscriptions précédées d\'au moins une année enregistrée sans inscription)', I.reprises, ''],
+      ['Retours effectivement enregistrés (Réinscrire — retour)', I.enregistres, ''],
+      ['Déclarations de résultats complètes', I.completes, ''],
+      ['Dossiers incomplets (reprise sans déclaration valide)', I.incompletes, ''],
+      ['Redoublement après le retour', I.redoublements, ''],
+      ['Orientation vers un niveau supérieur', I.superieurs, '']];
+    const table = (titre, l, col = 'Nombre') => l.length ? `<h2>${esc(titre)}</h2><table class="grid"><thead><tr><th>${esc(titre.split(' par ')[1] || 'Libellé')}</th><th>${col}</th><th>%</th></tr></thead><tbody>
+      ${l.map(x => `<tr><td class="l">${esc(x.libelle)}</td><td class="c">${x.n}</td><td class="c">${I.reprises ? Math.round(x.n / I.reprises * 100) : 0} %</td></tr>`).join('')}</tbody></table>` : '';
+    const graphes = I.reprises ? grille(
+      Graph.barres({ titre: 'Évolution annuelle des retours', labels: A.evolution.map(x => x.annee), series: [{ nom: 'Reprises', valeurs: A.evolution.map(x => x.reprises) }, { nom: 'Retours enregistrés', valeurs: A.evolution.map(x => x.enregistres), couleur: '#16a34a' }] }),
+      Graph.donut({ titre: 'Durée de l\'interruption', parts: A.durees.map((x, i) => ({ label: x.libelle, valeur: x.n, couleur: Graph.PAL[i] })) }),
+      Graph.barresH({ titre: 'Retours par classe', items: A.parClasse.slice(0, 12).map(x => ({ label: x.libelle, valeur: x.n })) }),
+      Graph.donut({ titre: 'Statut des dossiers', parts: [{ label: 'Déclaration complète', valeur: I.completes, couleur: '#16a34a' }, { label: 'Incomplet', valeur: I.incompletes, couleur: '#dc2626' }] })) : '';
+    const page1 = `<div class="page">${entete()}<h1>Analyse des réinscriptions de retour et des interruptions de scolarité</h1>
+      <p class="sub">${esc(perLabel)}${portee ? ' — ' + esc(portee) : ''}</p>
+      <table class="grid"><thead><tr><th>Indicateur</th><th>Nombre</th><th>Remarque</th></tr></thead><tbody>${ind.map(([l, v, r]) => `<tr><td class="l">${l}</td><td class="c"><b>${v}</b></td><td class="l">${esc(r)}</td></tr>`).join('')}</tbody></table>
+      <p class="note">Calculs fondés uniquement sur les inscriptions enregistrées dans l'établissement. Durée d'interruption = nombre d'années scolaires enregistrées sans inscription entre deux inscriptions. Sans déclaration, la décision est estimée d'après l'ordre des classes (mention « d'après les classes »).</p>
+      ${graphes}
+      ${table('Répartition des retours par classe', A.parClasse)}${table('Répartition des retours par salle', A.parSalle)}${table('Répartition selon la durée d\'interruption', A.durees)}
+      ${A.evolution.length ? `<h2>Évolution annuelle</h2><table class="grid"><thead><tr><th>Année de retour</th><th>Reprises</th><th>Retours enregistrés</th></tr></thead><tbody>${A.evolution.map(x => `<tr><td class="c">${esc(x.annee)}</td><td class="c">${x.reprises}</td><td class="c">${x.enregistres}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${sign()}${pfoot('Analyse des retours', annee, perLabel)}</div>`;
+    const lignes = A.reprises.slice().sort((x, y) => String(y.annee?.annee).localeCompare(String(x.annee?.annee)) || (x.eleve.nom + x.eleve.prenom).localeCompare(y.eleve.nom + y.eleve.prenom, 'fr'));
+    const page2 = `<div class="page">${entete()}<h1>Détail des élèves concernés</h1><p class="sub">${esc(perLabel)} — ${lignes.length} reprise(s), ${A.potentiels.length} ancien(s) élève(s) potentiel(s)</p>
+      <table class="grid"><thead><tr><th>N°</th><th>Matricule</th><th>Nom et prénom</th><th>Dernière inscription</th><th>Années sans inscription</th><th>Retour</th><th>Durée</th><th>Décision</th><th>Dossier</th><th>Enregistré</th></tr></thead><tbody>
+      ${lignes.map((r, k) => `<tr><td class="c">${k + 1}</td><td>${esc(r.eleve.matricule)}</td><td class="l">${esc(String(r.eleve.nom).toUpperCase())} ${esc(r.eleve.prenom)}</td>
+        <td class="l">${esc(r.annee_precedente?.annee || '')} · ${esc(libCS(r.classe_precedente, r.salle_precedente))}</td><td class="c">${esc(r.annees_absence.join(', '))}</td>
+        <td class="l">${esc(r.annee?.annee || '')} · ${esc(libCS(r.classe, r.salle))}</td><td class="c">${r.interruption} an${r.interruption > 1 ? 's' : ''}</td><td class="l">${esc(decLib(r))}</td>
+        <td class="c">${r.statut === 'complet' ? 'Complet' : '<span class="prov">Incomplet</span>'}</td><td class="c">${r.enregistre ? 'Oui' : 'Non'}</td></tr>`).join('') || '<tr><td colspan="10" class="c">Aucune reprise pour ces filtres</td></tr>'}</tbody></table>
+      ${A.potentiels.length ? `<h2>Anciens élèves potentiellement de retour — non réinscrits (non confirmés)</h2>
+        <table class="grid"><thead><tr><th>N°</th><th>Matricule</th><th>Nom et prénom</th><th>Dernière année</th><th>Dernière classe</th><th>Années sans inscription</th></tr></thead><tbody>
+        ${A.potentiels.map((x, k) => `<tr><td class="c">${k + 1}</td><td>${esc(x.eleve.matricule)}</td><td class="l">${esc(String(x.eleve.nom).toUpperCase())} ${esc(x.eleve.prenom)}</td><td class="c">${esc(x.annee?.annee || '')}</td>
+          <td class="l">${esc(libCS(x.classe, x.salle))}</td><td class="c">${esc(x.annees_absence.map(a => a.annee).join(', '))}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${sign()}${pfoot('Analyse des retours', annee, perLabel)}</div>`;
+    const csv = [...lignes.map(r => ({ type: 'reprise', matricule: r.eleve.matricule, nom: r.eleve.nom, prenom: r.eleve.prenom, derniere_annee: r.annee_precedente?.annee || '', derniere_classe: libCS(r.classe_precedente, r.salle_precedente),
+        annees_sans_inscription: r.annees_absence.join(' / '), annee_retour: r.annee?.annee || '', classe_retour: libCS(r.classe, r.salle), duree_interruption: r.interruption, decision: decLib(r), dossier: r.statut, retour_enregistre: r.enregistre ? 'oui' : 'non' })),
+      ...A.potentiels.map(x => ({ type: 'potentiel (non confirmé)', matricule: x.eleve.matricule, nom: x.eleve.nom, prenom: x.eleve.prenom, derniere_annee: x.annee?.annee || '', derniere_classe: libCS(x.classe, x.salle),
+        annees_sans_inscription: x.annees_absence.map(a => a.annee).join(' / '), annee_retour: '', classe_retour: '', duree_interruption: x.annees_absence.length, decision: '', dossier: 'potentiel', retour_enregistre: 'non' }))];
+    return { body: page1 + page2, csv, paysage: true, perLabel };
+  }
+
   function construire() {
     const annee = DB.getAnneeById(anneeId());
     const avert = [];
+    if (_f.type === 'retours') {
+      _mention = '';
+      const r = rapportRetours(annee), cls = classesFiltrees();
+      if (!r.csv.length) avert.push('Aucune reprise ni aucun ancien élève potentiel pour ces filtres.');
+      return { cover: pageGarde('retours', annee, cls, r.perLabel, true), body: r.body, csv: r.csv, paysage: true, avertissements: avert, titre: TYPES.find(t => t.id === 'retours').titre };
+    }
     let classes = classesFiltrees();
-    if (!annuel()) {
+    if (!annuel() && _f.type !== 'liste') {
       const sans = classes.filter(c => !periodeDe(c, +_f.periode));
       if (sans.length) avert.push(`${sans.length} classe(s) n'ont pas cette période (${sans.map(c => esc(lib(c))).slice(0, 4).join(', ')}${sans.length > 4 ? '…' : ''}) : elles sont exclues de ce rapport.`);
       classes = classes.filter(c => periodeDe(c, +_f.periode));
     }
-    if (!classes.length) return { cover: '', body: '<p style="padding:1rem">Aucune classe pour ces filtres.</p>', csv: [], paysage: false, avertissements: avert, titre: '' };
-    const perLabel = periodeLabel(classes);
-    _mention = Statuts.libelleDocument(perimetre(classes));
+    if (!classes.length && _f.type !== 'liste') return { cover: '', body: '<p style="padding:1rem">Aucune classe pour ces filtres.</p>', csv: [], paysage: false, avertissements: avert, titre: '' };
+    const perLabel = _f.type === 'liste' ? 'Répertoire annuel des élèves' : periodeLabel(classes);
+    _mention = _f.type === 'liste' ? '' : Statuts.libelleDocument(perimetre(classes));
     const fn = { liste: rapportListe, classement: rapportClassement, stat: rapportStat, central: rapportCentral }[_f.type];
     const r = fn(classes, annee, perLabel);
     if (annuel() && _f.type !== 'liste') {
-      const inc = classes.reduce((n, c) => n + DB.calculerClasse(c.id, annee.id).annuel.filter(a => !a.complet).length, 0);
+      const inc = classes.reduce((n, c) => n + calcF(c.id, annee.id).annuel.filter(a => !a.complet).length, 0);
       if (inc) avert.push(`${inc} élève(s) ont des résultats annuels incomplets (période manquante, notes absentes) : leurs moyennes sont marquées « provisoire » (*) et aucune décision de passage n'est affichée pour eux.`);
     }
     return { cover: pageGarde(_f.type, annee, classes, perLabel, r.paysage), body: r.body, csv: r.csv, paysage: r.paysage, avertissements: avert, titre: TYPES.find(t => t.id === _f.type).titre };
@@ -504,12 +651,13 @@ const Rapports = (() => {
   const nomFichier = () => {
     const an = DB.getAnneeById(anneeId())?.annee || '';
     const cl = _f.classe ? lib(DB.getClasseById(_f.classe)) : (_f.categorie ? DB.getCategorieById(_f.categorie)?.nom : 'toutes_classes');
-    const per = annuel() ? 'annuel' : (DB.getPeriodesParNumero().find(g => g.numero === +_f.periode)?.court || 'periode');
+    const per = _f.type === 'retours' ? (_f.rAnnee === 'toutes' ? 'toutes_annees' : 'retours') : _f.type === 'liste' ? 'repertoire' : annuel() ? 'annuel' : (DB.getPeriodesParNumero(null, anneeId()).find(g => g.numero === +_f.periode)?.court || 'periode');
     return `rapport_${_f.type}_${cl}_${per}_${an}`.replace(/[^\w\-.]+/g, '_');
   };
 
-  const imprimer = () => App.busy('Préparation de l\'impression…', () => { const d = construire(); if (!d.body || !d.cover) return; Docs.imprimer(d.titre, `<div class="rep">${d.cover}${d.body}</div>`, Docs.REPORT_CSS + CSS, { landscape: d.paysage }); });
+  const imprimer = () => App.autoriser('rapports.imprimer') && App.busy('Préparation de l\'impression…', () => { const d = construire(); if (!d.body || !d.cover) return; Docs.imprimer(d.titre, `<div class="rep">${d.cover}${d.body}</div>`, Docs.REPORT_CSS + CSS, { landscape: d.paysage }); });
   async function exporter(format) {
+    if (!App.autoriser('rapports.exporter')) return;
     const d = construire(); if (!d.cover) { App.toast('warning', 'Rien à exporter', 'Aucune classe pour ces filtres.'); return; }
     const nom = nomFichier();
     if (format === 'pdf') return Docs.exporterPDF(nom, d.cover + d.body, CSS, { landscape: d.paysage });

@@ -7,13 +7,15 @@
                        (coefficient inclus), une colonne « NOTE COMPO » par période.
    Tout est généré automatiquement : en-tête et logo (Paramétrage → École et Modèles de documents),
    année scolaire, classe, matières, coefficients, élèves (matricule, nom, sexe).
-   Option : pré-remplir avec les notes déjà saisies. Espace de signature (Directeur des études à gauche, Directeur général à droite, approbation au choix) en bas de chaque fiche.
+   Les cases de notes sont TOUJOURS vides (fiche à remplir à la main) : aucune note enregistrée n'y est reportée ni modifiée.
+   Bas de fiche : Directeur des études à gauche, Professeur à droite ; filtre « Signatures » : les deux, ou un seul
+   (la zone de l'autre disparaît complètement).
 ═══════════════════════════════════════════════════════════ */
 
 const Fiches = (() => {
 
   const esc = App.esc;
-  const _f = { annee: null, classe: '', periode: 1, matiere: 'all', prefill: false, type: 'compo', approbateur: '' };   // type : cours | compo (primaire)
+  const _f = { annee: null, classe: '', salle: '', periode: 1, matiere: 'all', type: 'compo', approbateur: '', enseignant: '' };   // type : cours | compo (primaire)
 
   const RED = '#c8102e';
 
@@ -29,9 +31,9 @@ const Fiches = (() => {
     .fiche .ctr .nom { font-size:17px; font-weight:900; letter-spacing:.2px; line-height:1.15; }
     .fiche .ctr .nom .ini { color:var(--c-al,#c8102e); }
     .fiche .ctr img { height:84px; display:block; margin:4px auto 0; }
-    .fiche .rep-guinee { text-align:center; }
-    .fiche .rep-guinee .t1 { font-size:14px; font-weight:900; }
-    .fiche .rep-guinee .t2 { font-size:8.5px; font-weight:700; margin-bottom:5px; }
+    .fiche .rep-pays { text-align:center; }
+    .fiche .rep-pays .t1 { font-size:14px; font-weight:900; }
+    .fiche .rep-pays .t2 { font-size:8.5px; font-weight:700; margin-bottom:5px; }
     .fiche .flag { display:inline-flex; height:40px; }
     .fiche .flag i { display:block; width:36px; height:40px; }
     .fiche .gn { display:block; color:${RED}; font:italic 800 19px 'Segoe Script','Brush Script MT',cursive; margin-top:3px; }
@@ -53,6 +55,17 @@ const Fiches = (() => {
     .fiche table.grid tbody tr:nth-child(even) td:not(.n) { background:#fafafa; }
     .fiche .meta { display:flex; justify-content:space-between; gap:10px; font:700 12px Arial,sans-serif; margin:6px 0 2px; }
     .fiche .meta span u { font-weight:800; }
+    .fiche .sg-lieu { text-align:right; font:700 12px Arial,sans-serif; margin-top:5mm; }
+    .fiche table.signatures { width:100%; border-collapse:collapse; margin-top:2mm; page-break-inside:avoid; break-inside:avoid; font:12px Arial,sans-serif; }
+    .fiche table.signatures td { width:42%; vertical-align:top; padding:0 2mm; }
+    .fiche table.signatures td.vide { width:16%; } .fiche table.signatures td.libre { width:58%; }
+    .fiche table.signatures td.sg-de { text-align:left; } .fiche table.signatures td.sg-pr { text-align:right; }
+    .fiche table.signatures .t { font-weight:800; text-transform:uppercase; font-size:11px; }
+    .fiche table.signatures .mention { font-size:9.5px; font-style:italic; margin-top:1mm; }
+    .fiche table.signatures .zone { height:16mm; border-bottom:1px dotted #000; margin:1mm 0; }
+    .fiche table.signatures .nom { font-weight:700; min-height:5mm; }
+    .fiche table.signatures .pts { display:inline-block; width:55mm; border-bottom:1px dotted #000; height:4mm; }
+    .fiche table.signatures .date { font-size:10px; margin-top:1mm; }
     .rep .page.fiche { page-break-after:always; }
     .rep .page.fiche:last-child { page-break-after:auto; }
     @media print { .page.fiche { padding:0; } }`;
@@ -87,7 +100,7 @@ const Fiches = (() => {
     return `<table class="hd"><tr>
       <td style="width:32%">${enteteGauche(e, null, false)}</td>
       <td class="ctr"><div class="nom" style="font-size:16px">${nomEcole(e)}</div><img src="${logoSrc(e)}" alt=""></td>
-      <td style="width:30%" class="rep-guinee"><div class="t1">${esc(modele().republique)}</div><div class="t2">${esc(String(modele().devise_pays).toUpperCase())}</div>${drapeau()}${modele().drapeau_image ? '' : `<span class="gn">${esc(modele().pays_court)}</span>`}</td>
+      <td style="width:30%" class="rep-pays"><div class="t1">${esc(modele().republique)}</div><div class="t2">${esc(String(modele().devise_pays).toUpperCase())}</div>${drapeau()}${modele().drapeau_image ? '' : `<span class="gn">${esc(modele().pays_court)}</span>`}</td>
     </tr></table>`;
   }
 
@@ -105,37 +118,51 @@ const Fiches = (() => {
       .sort((a, b) => a.cm.id - b.cm.id);
   }
 
-  /** Notes déjà saisies du type demandé (cours | compo) : « id_classe_matiere|id_inscription|id_periode » → valeur */
-  function notesType(classe, cat, code) {
-    const t = DB.getTypesEval(cat.id).find(x => x.code === code);
-    const m = new Map();
-    if (!t) return m;
-    DB.getPeriodes(cat.id).forEach(p => {
-      const ev = DB.findEvaluation(classe.id, anneeId(), p.id, t.id);
-      if (ev) DB.getNotesMap(ev.id).forEach((v, k) => m.set(k + '|' + p.id, v));
-    });
-    return m;
-  }
-  const fmtNote = v => (v === null || v === undefined || v === '') ? '' : String(v).replace('.', ',');
 
   /* ════════════════════════════════
      CONSTRUCTION DES FEUILLES
   ════════════════════════════════ */
   const aujourdhui = () => new Date().toISOString().slice(0, 10);
-  const signature = e => Docs.blocSignatures(e, aujourdhui(), { approbateur: _f.approbateur, hauteur: 14 });
+  /**
+   * Signatures de la fiche : Directeur des études à GAUCHE, Professeur à DROITE.
+   * Signataires (filtre « Signatures ») : les deux · Directeur des études uniquement · Professeur uniquement —
+   * la zone du signataire non retenu n'est pas imprimée du tout (ni cadre, ni espace vide).
+   */
+  const SIGNATAIRES = { les_deux: 'Directeur des études et professeur', etudes: 'Directeur des études uniquement', professeur: 'Professeur uniquement' };
+  const signataires = () => SIGNATAIRES[_f.approbateur] ? _f.approbateur : 'les_deux';
+  function signature(e, matiere) {
+    const s = signataires(), md = modele(), nomProf = String(_f.enseignant || '').trim();
+    const lieu = e.ville || md.ville_signature || '';
+    const date = new Date().toLocaleDateString('fr-FR');
+    const de = `<td class="sg-de"><div class="t">${esc(md.fonction_1 || 'Le Directeur des Études')}</div>
+        <div class="mention">Lu et approuvé</div><div class="zone"></div>
+        <div class="nom">${esc(e.directeur_etudes || '')}</div></td>`;
+    const pr = `<td class="sg-pr"><div class="t">Le Professeur${matiere ? ' — ' + esc(matiere) : ''}</div>
+        <div class="mention">Signature</div><div class="zone"></div>
+        <div class="nom">${nomProf ? esc(nomProf) : '<span class="pts"></span>'}</div>
+        <div class="date">Fiche remise le : ........ / ........ / ............</div></td>`;
+    // un seul signataire : il garde sa place (gauche ou droite) ; le reste de la ligne est un simple blanc, sans cadre ni ligne
+    const cellules = s === 'etudes' ? `${de}<td class="libre"></td>` : s === 'professeur' ? `<td class="libre"></td>${pr}` : `${de}<td class="vide"></td>${pr}`;
+    return `<div class="sg-lieu">${lieu ? esc(lieu) + ', le ' : 'Le '}${esc(date)}</div>
+      <table class="signatures"><tr>${cellules}</tr></table>`;
+  }
+  const ligneEnseignant = () => `<span><u>Enseignant(e)</u> : ${_f.enseignant.trim() ? esc(_f.enseignant.trim()) : '.....................................'}</span>`;
 
-  function fichePrimaire(e, annee, classe, periode, effectif, mats, notes, code) {
+  const libSalle = () => _f.salle && _f.salle !== 'aucune' ? DB.getSalleById(+_f.salle) : null;
+  const libClasseFiche = classe => esc(classe.nom) + (libSalle() ? ' — ' + esc(libSalle().nom) : '');
+  function fichePrimaire(e, annee, classe, periode, effectif, mats, code) {
     const estCours = code === 'cours';
     const rows = effectif.map(({ inscription, eleve }, i) => `<tr>
         <td class="n">${i + 1}</td><td class="c">${esc(eleve.matricule || '')}</td>
         <td>${esc(eleve.prenom)} <b>${esc(String(eleve.nom).toUpperCase())}</b></td>
         <td class="c">${esc(eleve.sexe || '')}</td>
-        ${mats.map(m => `<td class="c saisie">${fmtNote(notes?.get(m.cm.id + '|' + inscription.id + '|' + periode.id))}</td>`).join('')}
+        ${mats.map(() => '<td class="c saisie"></td>').join('')}
       </tr>`).join('');
     return `<div class="page fiche fp">
       ${enteteFichePrimaire(e, annee, classe, periode)}
       <h1 class="bar">${estCours ? 'Fiche de note de cours' : 'Fiche de note pour la composition'}</h1>
-      <div class="meta"><span><u>Type de notes</u> : ${estCours ? 'COURS' : 'COMPOSITION (COMPO)'}</span><span><u>Effectif</u> : ${effectif.length}</span><span><u>Barème</u> : notes sur 10</span></div>
+      <div class="meta"><span><u>Classe</u> : ${libClasseFiche(classe)}</span><span><u>Année scolaire</u> : ${esc(annee?.annee || '')}</span><span><u>Type de notes</u> : ${estCours ? 'COURS' : 'COMPOSITION (COMPO)'}</span><span><u>Effectif</u> : ${effectif.length}</span><span><u>Barème</u> : notes sur 10</span></div>
+      <div class="meta">${ligneEnseignant()}<span><u>Matières</u> : ${mats.length}</span></div>
       <table class="grid"><thead><tr>
         <th style="width:4%">N°</th><th style="width:11%">Matricule</th><th style="width:22%">Prénom et nom</th><th style="width:4%">Sexe</th>
         ${mats.map(m => `<th>${esc(m.nom)}<br><span style="font-weight:600;text-transform:none;font-size:9px">coef ${esc(String(m.cm.coefficient).replace('.', ','))}</span></th>`).join('')}
@@ -144,16 +171,17 @@ const Fiches = (() => {
     </div>`;
   }
 
-  function ficheSecondaire(e, annee, classe, mat, periodes, effectif, notes) {
+  function ficheSecondaire(e, annee, classe, mat, periodes, effectif) {
     const rows = effectif.map(({ inscription, eleve }, i) => `<tr>
         <td class="n">${i + 1}</td><td class="c">${esc(eleve.matricule || '')}</td>
         <td>${esc(eleve.prenom)} <b>${esc(String(eleve.nom).toUpperCase())}</b></td>
         <td class="c">${esc(eleve.sexe || '')}</td>
-        ${periodes.map(p => `<td class="c saisie">${fmtNote(notes?.get(mat.cm.id + '|' + inscription.id + '|' + p.id))}</td>`).join('')}
+        ${periodes.map(() => '<td class="c saisie"></td>').join('')}
       </tr>`).join('');
     return `<div class="page fiche fc">
       ${enteteFicheSecondaire(e)}
-      <div class="meta"><span><u>Classe</u> : ${esc(classe.nom)}${classe.salle ? ' — ' + esc(classe.salle) : ''}</span><span><u>Année scolaire</u> : ${esc(annee?.annee || '')}</span></div>
+      <div class="meta"><span><u>Classe</u> : ${libClasseFiche(classe)}</span><span><u>Année scolaire</u> : ${esc(annee?.annee || '')}</span><span><u>Effectif</u> : ${effectif.length}</span></div>
+      <div class="meta">${ligneEnseignant()}</div>
       <p class="info" style="text-align:center;margin-top:6px;">MATIÈRE : ${esc(mat.nom.toUpperCase())} &nbsp;&nbsp;&nbsp; Coeff ${esc(String(mat.cm.coefficient).replace('.', ','))}</p>
       <h1 class="bar">Fiche des notes</h1>
       <table class="grid"><thead>
@@ -161,7 +189,7 @@ const Fiches = (() => {
           ${periodes.map(p => `<th>${esc(p.nom)}</th>`).join('')}</tr>
         <tr>${periodes.map(() => `<th>Note compo</th>`).join('')}</tr>
       </thead><tbody>${rows || `<tr><td colspan="${4 + periodes.length}" class="c">Aucun élève inscrit</td></tr>`}</tbody></table>
-      <div class="bas">${signature(e)}</div>
+      <div class="bas">${signature(e, mat.nom)}</div>
     </div>`;
   }
 
@@ -172,21 +200,22 @@ const Fiches = (() => {
     const cat = DB.getCategorieById(classe.id_categorie);
     const annee = DB.getAnneeById(anneeId());
     const e = DB.getEcole();
-    const effectif = DB.getEffectif(classe.id, anneeId());
+    if (_f.salle && _f.salle !== 'aucune' && DB.getSalleById(+_f.salle)?.id_classe !== classe.id) _f.salle = '';
+    const effectif = DB.getEffectif(classe.id, anneeId(), _f.salle || undefined);
+    const sa = libSalle(), suf = sa ? ' ' + sa.nom : '';
     const mats = matieresDeClasse(classe.id);
     const primaire = estPrimaire(cat);
     const code = primaire && _f.type === 'cours' ? 'cours' : 'compo';
-    const notes = _f.prefill ? notesType(classe, cat, code) : null;
     const periodes = DB.getPeriodes(cat.id);
     const periode = DB.periodeDeClasse(classe.id, _f.periode) || periodes[0];
     let html = '', titre = '', nb = 0;
     if (primaire) {
-      html = fichePrimaire(e, annee, classe, periode, effectif, mats, notes, code);
-      titre = `Fiche ${code === 'cours' ? 'cours' : 'composition'} ${classe.nom} ${periode.nom}`; nb = 1;
+      html = fichePrimaire(e, annee, classe, periode, effectif, mats, code);
+      titre = `Fiche ${code === 'cours' ? 'cours' : 'composition'} ${classe.nom}${suf} ${periode.nom}`; nb = 1;
     } else {
       const choisies = _f.matiere === 'all' ? mats : mats.filter(m => m.cm.id === +_f.matiere);
-      html = choisies.map(m => ficheSecondaire(e, annee, classe, m, periodes, effectif, notes)).join('');
-      titre = `Fiches de notes ${classe.nom}${choisies.length === 1 ? ' ' + choisies[0].nom : ''}`; nb = choisies.length;
+      html = choisies.map(m => ficheSecondaire(e, annee, classe, m, periodes, effectif)).join('');
+      titre = `Fiches de notes ${classe.nom}${suf}${choisies.length === 1 ? ' ' + choisies[0].nom : ''}`; nb = choisies.length;
     }
     return { html, titre, primaire, code, classe, cat, periode, nb, effectif: effectif.length, mats };
   }
@@ -200,17 +229,10 @@ const Fiches = (() => {
     if (_f.classe && !classes.some(c => c.id === +_f.classe)) _f.classe = '';
     if (!_f.classe && classes.length) _f.classe = classes[0].id;
     const doc = construire();
-    const cats = DB.getCategories();
+    const cats = DB.getCategories(anneeId());
 
     if (doc && doc.mats.length && _f.matiere !== 'all' && !doc.mats.some(m => m.cm.id === +_f.matiere)) { _f.matiere = 'all'; return render(); }
 
-    // fiche pré-remplie avec des notes : document lié aux notes → statut provisoire / définitif
-    let pStat = null;
-    if (_f.prefill && doc) {
-      const per = doc.primaire ? [doc.periode] : DB.getPeriodes(doc.cat.id);
-      pStat = { id_annee: anneeId(), titre: doc.classe.nom + (doc.primaire ? ' — ' + doc.periode.nom : ' — toutes les périodes'), items: per.map(p => ({ id_classe: doc.classe.id, id_periode: p.id })) };
-      setTimeout(() => Statuts.demander(pStat), 150);
-    }
     host.innerHTML = `
       <style>${CSS}
         .fiche-preview { background:#e5e7eb; border-radius:var(--radius,10px); padding:14px; overflow-x:auto; }
@@ -225,6 +247,8 @@ const Fiches = (() => {
             ${cats.map(c => { const l = classes.filter(x => x.id_categorie === c.id); return l.length
               ? `<optgroup label="${esc(c.nom)}">${l.map(x => `<option value="${x.id}" ${+_f.classe === x.id ? 'selected' : ''}>${esc(x.nom)}</option>`).join('')}</optgroup>` : ''; }).join('')}
           </select></label>
+        ${doc && DB.getSalles({ id_classe: doc.classe.id }).length ? `<label><i class="fas fa-door-open"></i> Salle
+          <select class="filter-select" onchange="Fiches.set('salle', this.value)">${App.optionsSalles(anneeId(), doc.classe.id, _f.salle)}</select></label>` : ''}
         ${doc?.primaire ? `<label><i class="fas fa-calendar-check"></i> Période
           <select class="filter-select" onchange="Fiches.set('periode', this.value)">
             ${DB.getPeriodes(doc.cat.id).map(p => `<option value="${p.id}" ${doc.periode.id === p.id ? 'selected' : ''}>${esc(p.nom)}</option>`).join('')}
@@ -238,32 +262,30 @@ const Fiches = (() => {
             <option value="all">Toutes les matières (${doc.mats.length})</option>
             ${doc.mats.map(m => `<option value="${m.cm.id}" ${+_f.matiere === m.cm.id ? 'selected' : ''}>${esc(m.nom)}</option>`).join('')}
           </select></label>` : ''}
-        <label style="display:flex;align-items:center;gap:.4rem;cursor:pointer;">
-          <input type="checkbox" ${_f.prefill ? 'checked' : ''} onchange="Fiches.set('prefill', this.checked)">
-          Pré-remplir avec les notes de ${doc?.primaire && doc.code === 'cours' ? 'cours' : 'composition'} saisies</label>
-        <label><i class="fas fa-signature"></i> Approbation
-          <select class="filter-select" onchange="Fiches.set('approbateur', this.value)">${Docs.optionsApprobation(_f.approbateur)}</select></label>
+        <label><i class="fas fa-chalkboard-teacher"></i> Enseignant(e)
+          <input type="text" class="form-control" style="padding:.35rem .5rem;min-width:190px" placeholder="Nom imprimé sur la fiche" value="${esc(_f.enseignant)}" onchange="Fiches.set('enseignant', this.value)"></label>
+        <label><i class="fas fa-signature"></i> Signatures
+          <select class="filter-select" onchange="Fiches.set('approbateur', this.value)">${Object.entries(SIGNATAIRES).map(([k, l]) => `<option value="${k}" ${signataires() === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       </div>
       ${!doc ? '<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i><div>Aucune classe pour cette année scolaire.</div></div>'
         : !doc.mats.length ? `<div class="alert alert-warning"><i class="fas fa-exclamation-triangle"></i><div>Aucune matière n'est affectée à <strong>${esc(doc.classe.nom)}</strong>.
-            Affectez-les dans <a href="#" onclick="App.navigate('scolarite','classes');return false" style="text-decoration:underline">Scolarité → Classes</a> (icône <i class="fas fa-book"></i>).</div></div>`
+            Affectez-les dans <a href="#" onclick="App.navigate('parametrage','matieres','affectations');return false" style="text-decoration:underline">Paramétrage → Matières et affectations</a>.</div></div>`
         : `<div class="card" style="margin-bottom:1rem;">
             <div class="card-header" style="flex-wrap:wrap;gap:.75rem;">
-              <div><div class="card-title">${esc(doc.classe.nom)} — ${esc(doc.cat.nom)}</div>
+              <div><div class="card-title">${libClasseFiche(doc.classe)} — ${esc(doc.cat.nom)}</div>
                 <div class="card-subtitle">${doc.effectif} élève(s) · ${doc.mats.length} matière(s) · ${doc.nb} feuille(s) · modèle ${doc.primaire ? 'primaire — ' + (doc.code === 'cours' ? 'notes de cours' : 'notes de composition') : 'collège / lycée'}</div></div>
               <div style="display:flex;gap:.6rem;flex-wrap:wrap;">
                 <button class="btn btn-sm btn-primary" onclick="Fiches.imprimer()"><i class="fas fa-print"></i> Imprimer</button>
                 <button class="btn btn-sm btn-danger" onclick="Fiches.pdf()"><i class="fas fa-file-pdf"></i> PDF</button>
                 <button class="btn btn-sm btn-secondary" onclick="Fiches.excel()"><i class="fas fa-file-excel"></i> Excel</button>
               </div></div></div>
-          ${pStat ? Statuts.barre(pStat) : ''}
           <div class="fiche-preview">${doc.html}</div>`}`;
   }
 
   function set(k, v) {
+    if (k === 'annee') { _f.classe = ''; _f.salle = ''; _f.matiere = 'all'; App.changerAnneeVue(+v); return; }      // année du filtre = année sélectionnée
     _f[k] = (k === 'periode') ? +v : v;
-    if (k === 'annee') { _f.classe = ''; _f.matiere = 'all'; }
-    if (k === 'classe') _f.matiere = 'all';
+    if (k === 'classe') { _f.matiere = 'all'; _f.salle = ''; }
     render();
   }
 
@@ -274,9 +296,9 @@ const Fiches = (() => {
     fn(d);
   };
   const nomFichier = t => t.replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_');
-  const imprimer = () => sortie(d => Docs.imprimer(d.titre, d.html, CSS, { landscape: d.primaire }));
-  const pdf      = () => sortie(d => Docs.exporterPDF(nomFichier(d.titre), d.html, CSS, { landscape: d.primaire }));
-  const excel    = () => sortie(d => Docs.exporterXLSX(nomFichier(d.titre), d.html));
+  const imprimer = () => App.autoriser('notes.imprimer') && sortie(d => Docs.imprimer(d.titre, d.html, CSS, { landscape: d.primaire }));
+  const pdf      = () => App.autoriser('notes.exporter') && sortie(d => Docs.exporterPDF(nomFichier(d.titre), d.html, CSS, { landscape: d.primaire }));
+  const excel    = () => App.autoriser('notes.exporter') && sortie(d => Docs.exporterXLSX(nomFichier(d.titre), d.html));
 
   return { render, set, imprimer, pdf, excel, construire, CSS };
 })();

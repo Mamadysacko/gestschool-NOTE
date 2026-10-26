@@ -1,7 +1,7 @@
 ╔═══════════════════════════════════════════════════════════════╗
 ║                   IBK SCHOOL v1.0                             ║
 ║           Application de Gestion Scolaire                      ║
-║     Groupe Scolaire Ibrahima Baba Kake - Guinée              ║
+║      - Guinée              ║
 ╚═══════════════════════════════════════════════════════════════╝
 
 
@@ -161,7 +161,7 @@ DONNÉES :
 📞 SUPPORT
 ═══════════════════════════════════════════════════════════════
 
-Groupe Scolaire Ibrahima Baba Kake
+
 📧 Email : g.ibrahimababakake@gmail.com
 📱 Tél. : (+224) 624-24-56-24
 📱 Tél. : (+224) 624-39-63-84
