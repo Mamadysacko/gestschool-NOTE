@@ -100,6 +100,29 @@ const Fiches = (() => {
     .fiche table.signatures .date { font-size:10px; margin-top:1mm; }
     .rep .page.fiche { page-break-after:always; }
     .rep .page.fiche:last-child { page-break-after:auto; }
+    /* ── Présentation premium : bleu marine et or, couleurs conservées à l'impression et dans le PDF ── */
+    .fiche { -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+    .fiche h1.bar { background:#1a3a6b; color:#fff; font:800 19px 'Georgia','Times New Roman',serif; letter-spacing:3px; padding:6px 0 5px;
+                    border-top:2px solid #c9a227; border-bottom:3px solid #c9a227; margin-top:8px; }
+    .fiche .info { color:#1a3a6b; letter-spacing:.4px; }
+    .fiche .meta { background:#f5f7fb; border:1px solid #c9d3e6; border-left:4px solid #c9a227; border-radius:3px; padding:4px 9px; color:#1f2937; }
+    .fiche .meta + .meta { margin-top:3px; }
+    .fiche .meta span u { text-decoration:none; color:#1a3a6b; font-weight:800; }
+    .fiche table.grid { border:1.8px solid #1a3a6b; margin-top:8px; }
+    .fiche table.grid th, .fiche table.grid td { border:.9px solid #3b4a63; }
+    .fiche table.grid th { background:#1a3a6b; color:#fff; letter-spacing:.3px; }
+    .fiche table.grid th.grp { background:#c9a227; color:#1a1a1a; font-size:11.5px; letter-spacing:1.2px; }
+    .fiche table.grid th.mois { background:#2f5597; color:#fff; font-size:9.5px; }
+    .fiche table.grid th.sub { background:#dbe4f3; color:#1a3a6b; font-size:9.5px; font-weight:900; }
+    .fiche table.grid th.moy { background:#f3e3b0; color:#1a3a6b; font-size:9px; }
+    .fiche table.grid td.moy { background:#fdf9ee; }
+    .fiche table.grid td.n { background:#eef2f8; color:#1a3a6b; }
+    .fiche table.grid tbody tr:nth-child(even) td:not(.n):not(.moy) { background:#f7f9fc; }
+    .fiche table.grid td.nom-el b { color:#111; letter-spacing:.2px; }
+    .fiche table.grid .sep { border-left:2.4px solid #1a3a6b; }
+    .fiche .legende { border-top:1px solid #c9d3e6; padding-top:3px; color:#374151; }
+    .fiche table.signatures .t { color:#1a3a6b; letter-spacing:.5px; }
+    .fiche table.signatures .zone { border:1px dashed #9aa8c2; border-radius:3px; background:#fbfcfe; }
     @media print { .page.fiche { padding:0; } }`;
 
   /* ── Styles de l'écran (filtres, résumé, aperçu) — jamais imprimés ── */
@@ -283,22 +306,16 @@ const Fiches = (() => {
   }
 
   /**
-   * Largeurs des colonnes (tableau à disposition fixe) : la MOYENNE COURS est étroite (calculée ensuite),
-   * toute la largeur restante va aux cases écrites à la main (O / E, notes de composition).
+   * Largeurs des colonnes (tableau à disposition fixe) : TOUTES les cases de notes (O, E, MOY. COURS, NOTE COMPO)
+   * sont écrites à la main et ont donc la MÊME largeur ; les colonnes d'identité sont resserrées au profit des notes.
    */
-  const L_MOY = 3.4;                                               // % de la largeur pour une colonne « Moyenne cours »
   function colgroup(cols) {
     const avecCours = cols.some(c => c.cours);
-    const fixes = avecCours ? [3, 7.5, 17, 3] : [5, 14, 32, 6];
-    const nbMoy = cols.filter(c => c.cours).length;
-    const nbMain = cols.reduce((n, c) => n + c.largeur, 0) - nbMoy;    // cases à remplir à la main
-    const reste = 100 - fixes.reduce((a, b) => a + b, 0) - nbMoy * L_MOY;
-    const lMain = nbMain ? reste / nbMain : 0;
+    const fixes = avecCours ? [2.6, 6.6, 14.4, 3.6] : [5, 14, 32, 6];
+    const nbNotes = cols.reduce((n, c) => n + c.largeur, 0);
+    const lNote = nbNotes ? (100 - fixes.reduce((a, b) => a + b, 0)) / nbNotes : 0;
     const w = v => `<col style="width:${v.toFixed(2)}%">`;
-    const notes = cols.map(c => c.cours
-      ? c.mois.map(() => w(lMain).repeat(c.k)).join('') + w(L_MOY) + (c.compo ? w(lMain) : '')
-      : w(lMain)).join('');
-    return `<colgroup>${fixes.map(w).join('')}${notes}</colgroup>`;
+    return `<colgroup>${fixes.map(w).join('')}${w(lNote).repeat(nbNotes)}</colgroup>`;
   }
 
   function enteteGrille(cols) {
@@ -310,7 +327,7 @@ const Fiches = (() => {
     const l2 = cols.map(c => {
       if (!c.cours) return `<th class="moy sep" rowspan="${nb - 1}">Note compo</th>`;
       return c.mois.map((m, i) => `<th class="mois${i === 0 ? ' sep' : ''}" colspan="${c.k}">${esc(m)}</th>`).join('')
-        + `<th class="moy etroit" rowspan="${nb - 1}">Moy.<br>cours</th>`
+        + `<th class="moy" rowspan="${nb - 1}">Moy.<br>cours</th>`
         + (c.compo ? `<th class="moy" rowspan="${nb - 1}">Note<br>compo</th>` : '');
     }).join('');
     const l3 = oe ? cols.map(c => c.cours ? c.mois.map((_, i) => `<th class="sub${i === 0 ? ' sep' : ''}">O</th><th class="sub">E</th>`).join('') : '').join('') : '';
