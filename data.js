@@ -414,8 +414,8 @@ const DB = (() => {
    * lisible = true → le reste du document est indenté (database.txt, exports). _unpack() relit les deux formats (anciennes bases comprises).
    */
   function _ser(db, lisible) {
-    const { notes, ...rest } = db;
-    const nc = JSON.stringify((notes || []).map(n => [n.id, n.id_evaluation, n.id_classe_matiere, n.id_inscription, n.valeur]));
+    const { notes, notes_c, ...rest } = db;                     // notes_c : base encore au format compact (jamais perdue)
+    const nc = Array.isArray(notes) ? JSON.stringify(notes.map(n => [n.id, n.id_evaluation, n.id_classe_matiere, n.id_inscription, n.valeur])) : JSON.stringify(Array.isArray(notes_c) ? notes_c : []);
     if (!lisible) return JSON.stringify({ ...rest, notes_c: JSON.parse('[]') }).replace('"notes_c":[]', '"notes_c":' + nc);
     return JSON.stringify(rest, null, 2).replace(/\n}$/, ',\n  "notes_c": ' + nc + '\n}');
   }
@@ -467,6 +467,7 @@ const DB = (() => {
     if (db.ecole && db.ecole.configure === undefined) db.ecole.configure = !!String(db.ecole.nom || '').trim();
     if (!Array.isArray(db.historique_notes)) db.historique_notes = [];
     _fusionLicences(db);
+    _idBase(db);
     if (!Array.isArray(db.declarations)) db.declarations = [];
     _cache = db;
     _doublonsConnus = _clesDoublons(db);
@@ -478,6 +479,7 @@ const DB = (() => {
 
   function save(db) {
     if (db && db !== _cache) { _cache = migrate(db); _doublonsConnus = _clesDoublons(_cache); _fusionLicences(_cache); }   // base remplacée (restauration, import) : état de référence
+    _idBase(_cache);
     _verifierContraintes(_cache);
     _cache._saved_at = new Date().toISOString();
     _touch();
@@ -504,16 +506,21 @@ const DB = (() => {
 
   async function _writeToFile() {
     if (!_fileHandle || !_cache) return;
+    if (_conflitBase || _fichierBloque) return;   // fichier illisible ou choix en attente : il n'est jamais écrasé
+    if (_ecritureEnCours) { _scheduleFileWrite(); return; }
+    _ecritureEnCours = true;
     try {
+      const texte = _ser(_cache, true);
       const writable = await _fileHandle.createWritable();
-      await writable.write(_ser(_cache, true));
+      await writable.write(texte);
       await writable.close();
+      _noterSig(texte); _derniereCle = null;
       _pendingWrite = false;
       _updateSyncIndicator(true);
     } catch (e) {
       console.warn('[GEST SCHOOL] Écriture database.txt échouée:', e.message);
       _updateSyncIndicator(false, e.message);
-    }
+    } finally { _ecritureEnCours = false; }
   }
 
   function _updateSyncIndicator(ok, msg) {
@@ -539,23 +546,219 @@ const DB = (() => {
     try { const d = await _idb(); return await new Promise((res, rej) => { const q = d.transaction('handles').objectStore('handles').get(HANDLE_KEY); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); }); } catch { return null; }
   }
 
-  /** Le plus récent gagne : fichier → application, ou application → fichier. */
+  /* ══════════════════════════════════════════════════
+     LIAISON AVEC UNE BASE EXTERNE (fichier database.txt, dossier portable)
+     • chaque base porte un identifiant (_base_id) : on reconnaît « la même base » d'un poste à l'autre ;
+     • même base → la version la plus récente l'emporte (fichier → poste ou poste → fichier) ;
+     • poste vierge (aucun élève, aucune année, établissement non renseigné) → la base du fichier est reprise automatiquement ;
+     • fichier vierge → les données du poste y sont écrites ;
+     • deux bases DIFFÉRENTES et non vides → rien n'est écrit ni remplacé : l'utilisateur choisit (resoudreConflitBase) ;
+     • à chaque reprise : licences fusionnées (une clé utilisée sur ce poste OU dans la base reste utilisée), photos et logo
+       (stockés dans la base) repris tels quels, l'utilisateur connecté garde son accès.
+  ══════════════════════════════════════════════════ */
+  let _conflitBase = null;                                   // { fichier, poste, db } tant que l'utilisateur n'a pas choisi
+  function _idBase(db) {
+    if (db && !db._base_id) db._base_id = 'B' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    return db?._base_id;
+  }
+  const _estBaseGestSchool = db => !!db && typeof db === 'object' && !Array.isArray(db) && (Array.isArray(db.admins) || Array.isArray(db.eleves)) && ('ecole' in db || 'annees_scolaires' in db);
+  const _estVierge = db => !db || (!(db.eleves || []).length && !(db.annees_scolaires || []).length && !String(db.ecole?.nom || '').trim());
+  /** Aucune donnée scolaire (ni élève, ni année, ni classe, ni note) — ex. base réinitialisée : l'établissement peut être renseigné */
+  const _sansDonnees = db => !db || (!(db.eleves || []).length && !(db.annees_scolaires || []).length && !(db.classes || []).length && !(db.notes || db.notes_c || []).length);
+  function _resumeBase(db) {
+    return {
+      ecole: String(db?.ecole?.nom || '').trim() || '(établissement non renseigné)',
+      eleves: (db?.eleves || []).length,
+      notes: (db?.notes || db?.notes_c || []).length,
+      annees: (db?.annees_scolaires || []).map(a => a.annee).join(', ') || '—',
+      enregistre_le: db?._saved_at || ''
+    };
+  }
+  /* Signature (empreinte) du dernier contenu du fichier lu ou écrit par l'application, conservée d'un démarrage à l'autre :
+     contenu identique → le fichier n'a pas changé depuis, la base du poste (plus récente) y est écrite ;
+     contenu différent → le fichier a été remplacé ou modifié en dehors de l'application : SA base est reprise intégralement. */
+  const LS_SIG_FICHIER = 'ibkschool_fichier_signature';
+  let _sigFichier = null, _derniereCle = null, _ecritureEnCours = false, _verifEnCours = false, _fichierBloque = '', _surveillance = null;
+  const _sigMemorisee = () => { if (_sigFichier == null) { try { _sigFichier = localStorage.getItem(LS_SIG_FICHIER) || ''; } catch { _sigFichier = ''; } } return _sigFichier; };
+  const _noterSig = t => { _sigFichier = _hash(t); try { localStorage.setItem(LS_SIG_FICHIER, _sigFichier); } catch { /* quota */ } };
+  const _nettoyerTexte = t => String(t || '').replace(/^﻿/, '');              // BOM ajouté par le Bloc-notes de Windows
+  function _parserBase(txt) {
+    let db;
+    try { db = _unpack(JSON.parse(txt)); } catch { throw new Error('Fichier illisible : ce n\'est pas une base GEST SCHOOL valide (JSON incorrect).'); }
+    if (!_estBaseGestSchool(db)) throw new Error('Ce fichier n\'est pas une base de données GEST SCHOOL.');
+    return db;
+  }
+  async function _texteFichier(h = _fileHandle) { return _nettoyerTexte(await (await h.getFile()).text()); }
+  async function _lireFichierLie(h = _fileHandle) {
+    const txt = await _texteFichier(h);
+    if (!txt.trim()) return null;
+    return _parserBase(txt);
+  }
+  /** Clé rapide (taille, date) pour savoir si le fichier a bougé sans le relire en entier */
+  async function _cleFichier(h = _fileHandle) {
+    try {
+      if (h.portable) { const s = await _pontPortable()?.stat?.(); return s ? [s.nom, s.taille, s.modifie, s.cree].join('|') : null; }
+      const f = await h.getFile(); return [f.name, f.size, f.lastModified].join('|');
+    } catch { return null; }
+  }
+  /** Reprend INTÉGRALEMENT une base externe : établissement, années, classes, élèves, notes, comptes, rôles, licences, photos, logo */
+  function _adopter(fileDb) {
+    const db = ensureRoles(migrate(fileDb));
+    if (!Array.isArray(db.inscriptions_annulees)) db.inscriptions_annulees = [];
+    if (!Array.isArray(db.historique_notes)) db.historique_notes = [];
+    if (!Array.isArray(db.declarations)) db.declarations = [];
+    if (db.ecole && !db.ecole.modele) db.ecole.modele = defaultModele();
+    if (db.ecole && db.ecole.configure === undefined) db.ecole.configure = !!String(db.ecole.nom || '').trim();
+    _fusionLicences(db); _idBase(db);
+    _cache = db; _doublonsConnus = _clesDoublons(db); _anneeVueId = undefined;
+    try { localStorage.setItem(LS_KEY, _ser(_cache)); } catch { /* quota : le miroir durable prend le relais */ }
+    try { _miroirPlanifier(); } catch { /* miroir indisponible */ }
+    _touch(); _emit(true);
+  }
+  /** Reprise du fichier : sauvegarde durable de la base du poste d'abord (rien n'est perdu), puis remplacement complet */
+  async function _reprendreFichier(fileDb, txt, raison) {
+    clearTimeout(_writeTimer); _pendingWrite = false;
+    if (!(_estVierge(_cache) && _sansDonnees(_cache)) && _hash(_ser(_cache, true)) !== _hash(txt)) {
+      try { await _creerSauvegardeDurable(raison); } catch (e) { console.warn('[GEST SCHOOL] sauvegarde avant reprise :', e.message); }
+    }
+    _adopter(fileDb); _noterSig(txt);
+    try { _tracer('SAUVEGARDE', 'UPDATE', `Base reprise depuis ${_fileHandle?.name || 'le fichier lié'} : ${_resumeBase(fileDb).eleves} élève(s), années ${_resumeBase(fileDb).annees}`); } catch { /* journal */ }
+    await _writeToFile();
+    if (typeof window !== 'undefined' && window.dispatchEvent && typeof CustomEvent !== 'undefined') window.dispatchEvent(new CustomEvent('gs:base-reprise', { detail: _resumeBase(_cache) }));
+  }
+
+  /** Rapproche la base du poste et celle du fichier lié. Retour : 'file' | 'app' | 'erreur' */
   async function _syncFromFile() {
     load();
-    let fileDb = null;
-    try {
-      const txt = await (await _fileHandle.getFile()).text();
-      if (txt && txt.trim().startsWith('{')) fileDb = _unpack(JSON.parse(txt));
-    } catch { /* fichier vide ou illisible */ }
-    if (fileDb && (fileDb._saved_at || '') > (_cache._saved_at || '')) {
-      _cache = migrate(fileDb);
-      try { localStorage.setItem(LS_KEY, _ser(_cache)); } catch { /* quota */ }
-      _touch(); _emit();
-      return 'file';
-    }
-    await _writeToFile();
-    return 'app';
+    _conflitBase = null; _fichierBloque = ''; _demarrerSurveillance();
+    let txt = '';
+    try { txt = await _texteFichier(); } catch (e) { console.warn('[GEST SCHOOL] lecture du fichier lié :', e.message); _fichierBloque = e.message; return 'erreur'; }
+    if (!txt.trim()) { await _writeToFile(); return 'app'; }                       // fichier neuf : la base du poste y est écrite
+    let fileDb;
+    try { fileDb = _parserBase(txt); }
+    catch (e) { _fichierBloque = e.message; console.warn('[GEST SCHOOL]', e.message); return 'erreur'; }   // jamais écrasé : l'utilisateur le corrige ou en choisit un autre
+    _derniereCle = await _cleFichier();
+    // fichier vierge ou sans données scolaires (base réinitialisée, fichier neuf) : il ne remplace JAMAIS une base qui en contient
+    if ((_estVierge(fileDb) || _sansDonnees(fileDb)) && !_sansDonnees(_cache)) { await _writeToFile(); return 'app'; }
+    // même contenu que la dernière fois : le fichier n'a pas été touché, la base du poste est la plus récente
+    if (_hash(txt) === _sigMemorisee() && !((fileDb._saved_at || '') > (_cache._saved_at || ''))) { await _writeToFile(); return 'app'; }
+    // fichier nouveau, remplacé ou modifié : tout son contenu est repris
+    await _reprendreFichier(fileDb, txt, 'avant-reprise-fichier');
+    return 'file';
   }
+
+  /**
+   * Surveillance du fichier lié : toute modification faite EN DEHORS de l'application (fichier remplacé, copié depuis une clé USB,
+   * modifié sur un autre poste) est détectée et reprise automatiquement. L'événement « gs:base-reprise » prévient l'interface.
+   */
+  async function verifierFichier() {
+    if (!_fileHandle || _ecritureEnCours || _verifEnCours || _conflitBase) return null;
+    _verifEnCours = true;
+    try {
+      const cle = await _cleFichier();
+      if (cle && cle === _derniereCle && !_fichierBloque) return null;
+      const txt = await _texteFichier();
+      _derniereCle = cle;
+      if (!txt.trim() || _hash(txt) === _sigMemorisee()) { _fichierBloque = ''; return null; }
+      let fileDb;
+      try { fileDb = _parserBase(txt); } catch (e) { if (_fichierBloque !== e.message) console.warn('[GEST SCHOOL]', e.message); _fichierBloque = e.message; _updateSyncIndicator(false, e.message); return 'erreur'; }
+      _fichierBloque = '';
+      if (_estVierge(fileDb) && _estVierge(_cache)) return null;
+      if (_sansDonnees(fileDb) && !_sansDonnees(_cache)) { await _writeToFile(); return null; }   // jamais d'effacement des élèves par un fichier vide
+      await _reprendreFichier(fileDb, txt, 'avant-reprise-fichier');
+      _updateSyncIndicator(true);
+      return 'file';
+    } catch (e) { console.warn('[GEST SCHOOL] surveillance du fichier :', e.message); return null; }
+    finally { _verifEnCours = false; }
+  }
+  function _demarrerSurveillance() {
+    if (_surveillance || typeof setInterval === 'undefined') return;
+    _surveillance = setInterval(() => { verifierFichier(); }, 4000);
+    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('focus', () => { verifierFichier(); });
+  }
+  const etatFichierLie = () => ({ lie: !!_fileHandle, erreur: _fichierBloque || '' });
+
+  /** Deux bases différentes : résumé des deux pour l'écran de choix (null s'il n'y a pas de conflit) */
+  const getConflitBase = () => _conflitBase ? { fichier: { ..._conflitBase.fichier }, poste: { ..._conflitBase.poste }, nom_fichier: _fileHandle?.name || '' } : null;
+  /**
+   * Choix de l'utilisateur :
+   *   'fichier' → la base du fichier devient la base de travail (sauvegarde permanente du poste d'abord) ;
+   *   'poste'   → les données du poste sont écrites dans le fichier (le contenu précédent du fichier est d'abord téléchargé) ;
+   *   'annuler' → le fichier est délié, rien n'est modifié.
+   */
+  async function resoudreConflitBase(choix) {
+    const c = _conflitBase; if (!c) return null;
+    if (choix === 'fichier') {
+      await _creerSauvegardeDurable('avant-liaison');
+      _conflitBase = null; _adopter(c.db);
+      _tracer('SAUVEGARDE', 'UPDATE', `Base « ${c.fichier.ecole} » ouverte depuis ${_fileHandle?.name || 'le fichier lié'} (${c.fichier.eleves} élève(s)) — base précédente sauvegardée`);
+    } else if (choix === 'poste') {
+      _download(new Blob([_ser(c.db, true)], { type: 'text/plain;charset=utf-8' }), `database_remplacee_${_horodatage(new Date())}.txt`);
+      _conflitBase = null;
+      _tracer('SAUVEGARDE', 'UPDATE', `Fichier ${_fileHandle?.name || ''} remplacé par les données du poste (ancien contenu téléchargé)`);
+    } else {
+      _conflitBase = null;
+      if (!_fileHandle?.portable) { _fileHandle = null; await _oublierHandle(); }
+      _updateSyncIndicator(false, 'Liaison annulée');
+      return 'annule';
+    }
+    await _writeToFile(); _updateSyncIndicator(true);
+    return choix;
+  }
+
+  /** Ouvrir une AUTRE base existante (clé USB, autre poste, copie reçue) et la lier : elle est lue automatiquement */
+  async function ouvrirAutreBase() {
+    if (!window.showOpenFilePicker) return { etat: 'unsupported' };
+    let h;
+    try {
+      [h] = await window.showOpenFilePicker({ multiple: false, excludeAcceptAllOption: false,
+        types: [{ description: 'Base de données GEST SCHOOL', accept: { 'text/plain': ['.txt'], 'application/json': ['.json'] } }] });
+    } catch (e) { if (e.name === 'AbortError') return { etat: 'annule' }; throw e; }
+    const db = await _lireFichierLie(h).catch(e => { throw new Error(e instanceof SyntaxError ? 'Fichier illisible : ce n\'est pas une base GEST SCHOOL valide.' : e.message); });
+    if (!db) throw new Error('Ce fichier est vide.');
+    if ((await h.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('Autorisation d\'écriture refusée : la base ne peut pas être liée.');
+    if (_fileHandle && !_conflitBase) { try { await _writeToFile(); } catch { /* l'ancien fichier reste tel quel */ } }
+    _conflitBase = null; _fileHandle = h; await _saveHandle(h);
+    const r = await _syncFromFile();
+    _updateSyncIndicator(r === 'file' || r === 'app', _fichierBloque);
+    return { etat: r, resume: _resumeBase(r === 'conflit' ? _conflitBase.db : _cache) };
+  }
+  async function _oublierHandle() {
+    try { const d = await _idb(); await new Promise(res => { const t = d.transaction('handles', 'readwrite'); t.objectStore('handles').delete(HANDLE_KEY); t.oncomplete = res; t.onerror = res; }); } catch { /* rien */ }
+  }
+  /** Poignées mémorisées supplémentaires (dossier des photos…) */
+  async function memoriserPoignee(cle, h) {
+    try { const d = await _idb(); await new Promise((res, rej) => { const t = d.transaction('handles', 'readwrite'); t.objectStore('handles').put(h, 'x:' + cle); t.oncomplete = res; t.onerror = () => rej(t.error); }); return true; } catch { return false; }
+  }
+  async function lirePoignee(cle) {
+    try { const d = await _idb(); return await new Promise(res => { const q = d.transaction('handles').objectStore('handles').get('x:' + cle); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); }); } catch { return null; }
+  }
+
+  /* ── Mode PORTABLE (application de bureau) : dossier « GEST-SCHOOL-DONNEES » à côté du programme ──
+     Le processus principal y lit / écrit database.txt ; la page le voit comme un fichier lié ordinaire. */
+  const _pontPortable = () => (typeof window !== 'undefined' && window.gestStockage) || null;
+  function _poigneePortable(info) {
+    const pont = _pontPortable();
+    return {
+      portable: true, name: info.fichier, dossier: info.dossier, kind: 'file',
+      async getFile() { const t = await pont.lire(); return { text: async () => String(t || '') }; },
+      async createWritable() {
+        let tampon = '';
+        return { write: async s => { tampon += s; }, close: async () => { const r = await pont.ecrire(tampon); if (!r?.ok) throw new Error(r?.erreur || 'écriture impossible'); } };
+      },
+      async queryPermission() { return 'granted'; }, async requestPermission() { return 'granted'; }
+    };
+  }
+  async function _demarrerPortable() {
+    const pont = _pontPortable(); if (!pont) return null;
+    let info = null; try { info = await pont.info(); } catch { return null; }
+    if (!info?.actif) return null;
+    _fileHandle = _poigneePortable(info);
+    const r = await _syncFromFile();
+    _updateSyncIndicator(r === 'file' || r === 'app', _fichierBloque);
+    return { ...info, etat: r };
+  }
+  const infoPortable = async () => { const p = _pontPortable(); if (!p) return null; try { return await p.info(); } catch { return null; } };
 
   async function openFileHandle() {
     if (!window.showSaveFilePicker) return false;
@@ -576,12 +779,16 @@ const DB = (() => {
 
   /** Au démarrage : retrouve le fichier mémorisé. État : unsupported | none | linked | needs-permission */
   async function restoreFileHandle() {
+    if (_fileHandle?.portable) { _updateSyncIndicator(!_fichierBloque, _fichierBloque); return 'linked'; }   // déjà relié au démarrage
+    if (await _demarrerPortable()) return _conflitBase ? 'conflit' : 'linked';
     if (!window.showSaveFilePicker) return 'unsupported';
     const h = await _loadHandle();
     if (!h) return 'none';
     _fileHandle = h;
     try {
-      if ((await h.queryPermission({ mode: 'readwrite' })) === 'granted') { await _syncFromFile(); _updateSyncIndicator(true); return 'linked'; }
+      if ((await h.queryPermission({ mode: 'readwrite' })) === 'granted') {
+        const r = await _syncFromFile(); _updateSyncIndicator(r === 'file' || r === 'app', _fichierBloque); return r === 'conflit' ? 'conflit' : 'linked';
+      }
     } catch { /* handle invalide */ }
     return 'needs-permission';
   }
@@ -590,17 +797,17 @@ const DB = (() => {
     if (!_fileHandle) return openFileHandle();
     try {
       if ((await _fileHandle.requestPermission({ mode: 'readwrite' })) !== 'granted') return false;
-      await _syncFromFile(); _updateSyncIndicator(true); return true;
+      const r = await _syncFromFile(); _updateSyncIndicator(r === 'file' || r === 'app', _fichierBloque); return r === 'conflit' ? 'conflit' : true;
     } catch (e) { console.warn('[GEST SCHOOL] reconnexion:', e.message); return false; }
   }
   async function readFromFile() {
     if (!_fileHandle) return false;
     try {
-      const content = await (await _fileHandle.getFile()).text();
-      if (!content.trim()) return false;
-      _cache = migrate(_unpack(JSON.parse(content)));
-      localStorage.setItem(LS_KEY, _ser(_cache));
-      _touch(); _emit();
+      const txt = await _texteFichier();
+      if (!txt.trim()) return false;
+      const fdb = _parserBase(txt);
+      if (_sansDonnees(fdb) && !_sansDonnees(_cache)) { console.warn('[GEST SCHOOL] Lecture refusée : le fichier ne contient aucune donnée scolaire.'); return false; }
+      await _reprendreFichier(fdb, txt, 'avant-lecture-fichier');
       return true;
     } catch (e) { console.warn('[GEST SCHOOL] Lecture fichier:', e.message); return false; }
   }
@@ -978,7 +1185,12 @@ const DB = (() => {
   ══════════════════════════════════════════════════ */
   const ecoleId = () => ECOLE_ID;
   /** L'application gère un seul établissement et une seule base de données. */
-  function accesAutorise(user) { return !!user && (user.ecole_id == null || +user.ecole_id === ECOLE_ID); }
+  /** Session restaurable : même établissement ET compte toujours présent et actif dans la base en cours (la base a pu être remplacée par un fichier) */
+  function accesAutorise(user) {
+    if (!user || !(user.ecole_id == null || +user.ecole_id === ECOLE_ID)) return false;
+    const a = (load().admins || []).find(x => x.id === user.id);
+    return !!a && a.actif !== 0 && (!user.utilisateur || a.utilisateur === user.utilisateur);
+  }
 
   /* ══════════════════════════════════════════════════
      SÉQUENCES  (toujours > max(id) existant)
@@ -1901,6 +2113,22 @@ const DB = (() => {
     _checkEleve(db, next, +id);
     db.eleves[i] = next; save(db); return next;
   }
+  /**
+   * Photos trouvées sur la machine (dossier photos/) : liste [{ id_eleve, photo }] et logo facultatif, enregistrés en UNE fois
+   * (une seule écriture, quel que soit le nombre de photos). Le logo n'est repris qu'avec la permission « établissement ».
+   */
+  function associerPhotos(liste, logo) {
+    const db = load(); let n = 0, l = false;
+    (liste || []).forEach(({ id_eleve, photo }) => {
+      const e = db.eleves.find(x => x.id === +id_eleve);
+      if (e && typeof photo === 'string' && photo.startsWith('data:image/')) { e.photo = photo; n++; }
+    });
+    if (logo && typeof logo === 'string' && logo.startsWith('data:image/') && peut('ecole.modifier')) { db.ecole.logo = logo; l = true; }
+    if (!n && !l) return { photos: 0, logo: false };
+    save(db);
+    _tracer('ELEVES', 'UPDATE', `${n} photo(s) d'élève${l ? ' et le logo' : ''} repris depuis le dossier des images`);
+    return { photos: n, logo: l };
+  }
   function archiverEleve(id)  { return updateEleve(id, { actif: 0 }); }
   function restaurerEleve(id) { return updateEleve(id, { actif: 1 }); }
 
@@ -2767,6 +2995,8 @@ const DB = (() => {
         _touch(); _emit(); info.source = 'indexedDB'; info.restaure = true;
       } else if (raw) _miroirPlanifier();
     } catch (e) { info.erreur = e.message; }
+    // application portable : la base du dossier « GEST-SCHOOL-DONNEES » est lue AVANT l'écran de connexion (comptes de cette base)
+    try { const p = await _demarrerPortable(); if (p) { info.portable = p; info.source = 'portable'; } } catch (e) { console.warn('[GEST SCHOOL] dossier portable :', e.message); }
     return info;
   }
 
@@ -2855,7 +3085,8 @@ const DB = (() => {
     return sauvegarde;
   }
   function infoStockage() {
-    return { fichier: _fileHandle?.name || null, lie: !!_fileHandle, miroir: _miroirOk, indexedDB: typeof indexedDB !== 'undefined' };
+    return { fichier: _fileHandle?.name || null, lie: !!_fileHandle && !_conflitBase, miroir: _miroirOk, indexedDB: typeof indexedDB !== 'undefined',
+      portable: !!_fileHandle?.portable, dossier: _fileHandle?.dossier || null, conflit: !!_conflitBase, id_base: _cache?._base_id || null };
   }
 
   /* ══════════════════════════════════════════════════
@@ -3798,6 +4029,7 @@ const DB = (() => {
     /** Base complète sérialisée (sauvegarde avant mise à jour de l’application de bureau) */
     serialiser: () => _ser(load(), true), exportCSV, exportToTxt, importFromFile, download, migrate,
     openFileHandle, restoreFileHandle, reconnectFile, readFromFile, syncToFile, onChange,
+    ouvrirAutreBase, getConflitBase, resoudreConflitBase, verifierFichier, etatFichierLie, memoriserPoignee, lirePoignee, infoPortable,
     get linked() { return !!_fileHandle; },
     get fileHandle() { return _fileHandle; },
     get pendingWrite() { return _pendingWrite; },
@@ -3813,7 +4045,7 @@ const DB = (() => {
     /* Classes */
     getClasses, getClasseById, createClasse, updateClasse, deleteClasse,
     /* Élèves & inscriptions */
-    getEleves, getEleveById, getEleveByMatricule, createEleve, updateEleve, archiverEleve, restaurerEleve,
+    getEleves, getEleveById, getEleveByMatricule, createEleve, updateEleve, archiverEleve, restaurerEleve, associerPhotos,
     getInscriptions, getInscriptionById, getInscriptionEleve, getEffectif, getNbInscrits, createInscription, updateInscription,
     terminerConfiguration, etablissementConfigure, MODELES_STRUCTURE, reinitialiserCommercial,
     estSuperAdmin, estProprietaire, verifierCleLicence, getLicences, getArchivesLicences, licencesRestantes, ajouterCleLicence, modifierCleLicence, supprimerCleLicence,
@@ -3848,7 +4080,8 @@ const DB = (() => {
 
   /* ── CONTRÔLE D'ACCÈS : chaque opération qui modifie des données exige la permission correspondante (voir PERMISSIONS) ── */
   const GARDES = {
-    createEleve: 'eleves.creer', updateEleve: 'eleves.modifier', archiverEleve: 'eleves.supprimer', restaurerEleve: 'eleves.supprimer',
+    createEleve: 'eleves.creer', updateEleve: 'eleves.modifier', archiverEleve: 'eleves.supprimer', restaurerEleve: 'eleves.supprimer', associerPhotos: 'eleves.modifier',
+    ouvrirAutreBase: 'sauvegardes.modifier', resoudreConflitBase: 'sauvegardes.modifier',
     createClasse: 'classes.creer', updateClasse: 'classes.modifier', deleteClasse: 'classes.supprimer', setClassesExamen: 'classes.modifier',
     createSalle: 'classes.creer', updateSalle: 'classes.modifier', supprimerSalle: 'classes.supprimer', changerSalle: 'inscriptions.modifier',
     reinscrireRetour: 'inscriptions.creer', setOptionsEtablissement: 'ecole.modifier',

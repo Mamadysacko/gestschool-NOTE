@@ -178,6 +178,8 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_contenu, permission, rappel) => rappel(PERMISSIONS_AUTORISEES.has(permission)));
   session.defaultSession.setPermissionCheckHandler((_contenu, permission) => PERMISSIONS_AUTORISEES.has(permission));
   menu();
+  // mode portable : enregistré AVANT la fenêtre, la page lit la base du dossier « GEST-SCHOOL-DONNEES » dès son démarrage
+  require('./stockage-portable').demarrerStockagePortable({ app, ipcMain, racine: RACINE, estPagePrincipale });
   creerFenetre();
   demarrerService();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) creerFenetre(); });
@@ -191,8 +193,12 @@ function demarrerService() {
   demarrerCloud({
     app, ipcMain, safeStorage, net, autoUpdater,
     fenetrePrincipale: () => fenetre,
-    estPagePrincipale: (cadre) => !!fenetre && !!cadre && cadre === fenetre.webContents.mainFrame && estInterne(cadre.url) && /\/index\.html(?:[?#].*)?$/.test(cadre.url)
+    estPagePrincipale
   });
+}
+// Seule la page principale (index.html de l'application, fenêtre principale) peut appeler les services du processus principal
+function estPagePrincipale(cadre) {
+  return !!fenetre && !!cadre && cadre === fenetre.webContents.mainFrame && estInterne(cadre.url) && /\/index\.html(?:[?#].*)?$/.test(cadre.url);
 }
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

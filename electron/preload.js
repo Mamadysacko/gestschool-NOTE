@@ -9,6 +9,16 @@ const ecouter = (canal) => (rappel) => {
   return () => ipcRenderer.removeListener(canal, f);
 };
 
+// Mode portable : base et photos du dossier « GEST-SCHOOL-DONNEES » à côté du programme
+contextBridge.exposeInMainWorld('gestStockage', {
+  info: () => ipcRenderer.invoke('stockage:info'),
+  lire: () => ipcRenderer.invoke('stockage:lire'),
+  stat: () => ipcRenderer.invoke('stockage:stat'),
+  ecrire: (texte) => ipcRenderer.invoke('stockage:ecrire', String(texte)),
+  images: () => ipcRenderer.invoke('stockage:images'),
+  image: (nom) => ipcRenderer.invoke('stockage:image', String(nom))
+});
+
 contextBridge.exposeInMainWorld('gestCloud', {
   etat: () => ipcRenderer.invoke('cloud:etat'),
   activer: (cle) => ipcRenderer.invoke('cloud:activer', cle),

@@ -28,7 +28,7 @@ const App = (() => {
 
     // Splash screen → 2.2s
     setTimeout(async () => {
-      await Promise.race([stockage, new Promise(r => setTimeout(r, 1500))]);          // ne jamais bloquer le démarrage si IndexedDB tarde
+      await Promise.race([stockage, new Promise(r => setTimeout(r, window.gestStockage ? 6000 : 1500))]);   // ne jamais bloquer le démarrage (dossier portable : base lue avant la connexion)
       const splash = document.getElementById('splash-screen');
       splash.classList.add('fade-out');
       setTimeout(() => {
@@ -934,13 +934,156 @@ const App = (() => {
            <i class="fas fa-download"></i> Télécharger database.txt</button>`);
       return;
     }
-    const ok = DB.linked ? await DB.reconnectFile() : await DB.openFileHandle();
-    if (ok) {
-      toast('success', 'database.txt lié', 'Toutes les modifications sont enregistrées automatiquement dans le fichier.');
-      removeStorageBanner();
-      clearInterval(window._dbSyncInterval);
-      window._dbSyncInterval = setInterval(() => { if (DB.pendingWrite) DB.syncToFile(); }, 30000);
+    if (DB.linked && !DB.infoStockage().lie) return afficherConflitBase();                   // choix en attente entre deux bases
+    if (DB.linked) { const ok = await DB.reconnectFile(); return apresLiaison(ok === 'conflit' ? 'conflit' : ok ? (DB.etatFichierLie?.().erreur ? 'erreur' : 'app') : null); }
+    openModal('Fichier de données', `
+      <p style="margin-bottom:1rem;color:var(--text-secondary)">Choisissez comment relier l'application à un fichier de données. La liaison est ensuite <strong>automatique</strong> : le fichier est relu au démarrage et mis à jour à chaque modification.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:1rem">
+        <button class="card" style="text-align:left;cursor:pointer;padding:1rem;border:1px solid var(--border)" onclick="App.closeModal();App.creerFichierDonnees()">
+          <div style="font-size:1.6rem;color:var(--accent);margin-bottom:.4rem"><i class="fas fa-file-circle-plus"></i></div>
+          <strong>Créer un nouveau fichier</strong>
+          <div style="font-size:.82rem;color:var(--text-muted);margin-top:.3rem">Les données de ce poste y sont enregistrées (database.txt). <strong style="color:var(--danger)">Ne choisissez pas un fichier existant</strong> : il serait vidé. Pour reprendre une base, utilisez « Ouvrir une base existante ».</div></button>
+        <button class="card" style="text-align:left;cursor:pointer;padding:1rem;border:1px solid var(--border)" onclick="App.closeModal();App.ouvrirBaseExistante()">
+          <div style="font-size:1.6rem;color:var(--success);margin-bottom:.4rem"><i class="fas fa-folder-open"></i></div>
+          <strong>Ouvrir une base existante</strong>
+          <div style="font-size:.82rem;color:var(--text-muted);margin-top:.3rem">Clé USB, autre ordinateur, copie reçue : toutes les données (élèves, notes, comptes, licences, photos, logo) sont lues automatiquement.</div></button>
+      </div>`);
+  }
+  async function creerFichierDonnees() { apresLiaison(await DB.openFileHandle() ? (DB.getConflitBase() ? 'conflit' : 'app') : null); }
+
+  /** Ouvre une autre base de données existante et la lie (sauvegarde permanente des données du poste si elles sont remplacées) */
+  async function ouvrirBaseExistante() {
+    if (!autoriser('sauvegardes.modifier')) return;
+    try {
+      const r = await DB.ouvrirAutreBase();
+      if (r.etat === 'unsupported') return toast('warning', 'Navigateur non compatible', 'Utilisez l\'application de bureau, Chrome ou Edge pour ouvrir une base de données.', 7000);
+      if (r.etat === 'annule') return;
+      apresLiaison(r.etat, r.resume);
+    } catch (err) { toast('error', 'Ouverture impossible', err.message, 7000); }
+  }
+
+  /**
+   * La base du fichier lié a été reprise (fichier ouvert, remplacé ou modifié hors de l'application) : toutes les données
+   * (années, classes, élèves, notes, comptes, licences, photos) changent, l'application est rechargée. Les comptes de connexion
+   * sont désormais ceux du fichier : si le compte connecté n'y existe plus, l'écran de connexion s'affiche.
+   */
+  function baseReprise(resume) {
+    if (window._gsRechargement) return;
+    if (!state.user) return;                       // pas encore connecté : l'écran de connexion lit déjà la nouvelle base
+    window._gsRechargement = true;
+    toast('success', 'Base de données mise à jour depuis le fichier', `${resume?.ecole || 'Établissement'} — ${resume?.eleves ?? '?'} élève(s), années : ${resume?.annees || '—'}. Rechargement…`, 4000);
+    setTimeout(() => location.reload(), 1500);
+  }
+  window.addEventListener('gs:base-reprise', e => baseReprise(e.detail));
+
+  /** Suite commune à toute liaison : 'file' (base du fichier reprise) | 'app' (fichier mis à jour) | 'conflit' | null (échec / annulé) */
+  function apresLiaison(etat, resume) {
+    if (!etat) return;
+    if (etat === 'conflit') return afficherConflitBase();
+    removeStorageBanner();
+    clearInterval(window._dbSyncInterval);
+    window._dbSyncInterval = setInterval(() => { if (DB.pendingWrite) DB.syncToFile(); }, 30000);
+    if (etat === 'file') { if (!window._gsRechargement) baseReprise(resume); }   // l'événement gs:base-reprise a déjà lancé le rechargement
+    else if (etat === 'erreur') toast('error', 'Fichier de données illisible', (DB.etatFichierLie?.().erreur || '') + ' Il n\'est pas modifié : corrigez-le ou ouvrez une autre base.', 9000);
+    else toast('success', 'Fichier de données lié', 'Toutes les modifications y sont enregistrées automatiquement.');
+    associerImagesAuto();
+  }
+
+  /** Deux bases différentes se rencontrent : l'utilisateur choisit, rien n'est écrasé sans son accord */
+  function afficherConflitBase() {
+    const c = DB.getConflitBase(); if (!c) return;
+    const bloc = (titre, icone, couleur, r) => `<div style="border:1px solid var(--border);border-radius:var(--radius-sm,8px);padding:.85rem">
+      <div style="font-weight:700;margin-bottom:.45rem;color:${couleur}"><i class="fas ${icone}"></i> ${titre}</div>
+      <div style="font-size:.85rem;line-height:1.7">Établissement : <strong>${esc(r.ecole)}</strong><br>${r.eleves} élève(s) · ${r.notes} note(s)<br>
+        Années : ${esc(r.annees)}<br>Dernier enregistrement : ${r.enregistre_le ? formatDate(r.enregistre_le, true) : '—'}</div></div>`;
+    openModal('Deux bases de données différentes', `
+      <div class="alert alert-warning" style="margin-bottom:1rem"><i class="fas fa-triangle-exclamation"></i><div>
+        Le fichier <strong>${esc(c.nom_fichier)}</strong> contient une autre base que celle de ce poste. <strong>Rien n'a été modifié</strong> : choisissez la base à utiliser.</div></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+        ${bloc('Base du fichier', 'fa-file-lines', 'var(--success)', c.fichier)}
+        ${bloc('Base de ce poste', 'fa-desktop', 'var(--accent)', c.poste)}</div>
+      <ul style="font-size:.82rem;color:var(--text-secondary);margin:1rem 0 0 1.1rem;line-height:1.6">
+        <li><strong>Ouvrir la base du fichier</strong> : une sauvegarde permanente de ce poste est créée d'abord ; licences et photos sont reprises.</li>
+        <li><strong>Garder ce poste</strong> : le fichier est remplacé ; son ancien contenu est d'abord téléchargé.</li></ul>`,
+      `<button class="btn btn-secondary" onclick="App.resoudreConflitBase('annuler')">Annuler la liaison</button>
+       <button class="btn btn-secondary" onclick="App.resoudreConflitBase('poste')"><i class="fas fa-desktop"></i> Garder ce poste</button>
+       <button class="btn btn-primary" onclick="App.resoudreConflitBase('fichier')"><i class="fas fa-file-import"></i> Ouvrir la base du fichier</button>`, 'lg');
+  }
+  async function resoudreConflitBase(choix) {
+    closeModal();
+    try {
+      const r = await busy(choix === 'fichier' ? 'Ouverture de la base…' : 'Enregistrement…', () => DB.resoudreConflitBase(choix));
+      if (r === 'fichier') { toast('success', 'Base ouverte', 'La base précédente de ce poste a été sauvegardée. Rechargement…'); setTimeout(() => location.reload(), 1500); }
+      else if (r === 'poste') apresLiaison('app');
+      else if (r === 'annule') toast('info', 'Liaison annulée', 'Les données de ce poste sont inchangées.');
+    } catch (err) { toast('error', 'Opération impossible', err.message, 7000); }
+  }
+
+  /* ════════════════════════════════════════════════════
+     IMAGES DE LA MACHINE — photos des élèves nommées par matricule, « logo.* » pour l'établissement
+     • application portable : dossier GEST-SCHOOL-DONNEES/photos, lu automatiquement ;
+     • sinon : dossier choisi une fois (« Lier un dossier de photos »), mémorisé et relu à chaque démarrage ;
+     • seules les photos MANQUANTES sont ajoutées automatiquement (jamais d'écrasement sans demande).
+  ════════════════════════════════════════════════════ */
+  const EXT_IMAGE = /\.(jpe?g|png|webp|gif|bmp)$/i;
+  const cleImage = s => String(s ?? '').trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, '');
+  async function sourceImages(demander = false) {
+    const p = await DB.infoPortable();
+    if (p?.actif && p.images && window.gestStockage) {
+      const liste = await window.gestStockage.images();
+      return { libelle: 'dossier portable', fichiers: liste.map(x => ({ nom: x.nom.split('/').pop(), lire: async () => {
+        const r = await window.gestStockage.image(x.nom); if (!r) throw new Error('image illisible');
+        const bin = atob(r.base64), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        return new File([u8], x.nom.split('/').pop(), { type: r.type }); } })) };
     }
+    const h = await DB.lirePoignee('photos'); if (!h) return null;
+    let perm = 'denied'; try { perm = await h.queryPermission({ mode: 'read' }); if (perm !== 'granted' && demander) perm = await h.requestPermission({ mode: 'read' }); } catch { /* poignée invalide */ }
+    if (perm !== 'granted') return null;
+    const fichiers = [];
+    const parcourir = async (d, prof) => { for await (const [nom, e] of d.entries()) {
+      if (fichiers.length >= 5000) return;
+      if (e.kind === 'file' && EXT_IMAGE.test(nom)) fichiers.push({ nom, lire: () => e.getFile() });
+      else if (e.kind === 'directory' && prof < 2) await parcourir(e, prof + 1); } };
+    await parcourir(h, 0);
+    return { libelle: h.name, fichiers };
+  }
+  /** Associe les images trouvées : remplacer = true remplace aussi les photos existantes */
+  async function associerImages({ remplacer = false, silencieux = false, demander = false } = {}) {
+    if (!state.user || !DB.peut('eleves.modifier')) return null;
+    let src; try { src = await sourceImages(demander); } catch (e) { if (!silencieux) toast('error', 'Dossier des photos illisible', e.message); return null; }
+    if (!src) { if (!silencieux) toast('warning', 'Aucun dossier de photos', 'Liez d\'abord un dossier de photos.'); return null; }
+    const idx = new Map();
+    DB.getEleves().forEach(e => { [e.matricule, e.photo_ref].filter(Boolean).forEach(k => idx.set(cleImage(k), e)); });
+    const ecole = DB.getEcole(), maj = [], ignorees = [];
+    let logo = null;
+    for (const f of src.fichiers) {
+      const base = cleImage(f.nom.replace(/\.[^.]+$/, ''));
+      try {
+        if (/^logo/.test(base)) { if (!logo && (remplacer || !ecole.logo)) logo = await readImage(await f.lire(), 240, 240, 0.9, 'contain'); continue; }
+        const e = idx.get(base);
+        if (!e) { ignorees.push(f.nom); continue; }
+        if (e.photo && !remplacer) continue;
+        maj.push({ id_eleve: e.id, photo: await readImage(await f.lire()) });
+      } catch { ignorees.push(f.nom); }
+    }
+    let r = { photos: 0, logo: false };
+    try { r = DB.associerPhotos(maj, logo); } catch (err) { if (!silencieux) toast('error', 'Photos non enregistrées', err.message); return null; }
+    if (r.logo) appliquerMarque();
+    if (r.photos || r.logo || !silencieux)
+      toast(r.photos || r.logo ? 'success' : 'info', 'Photos de la machine',
+        `${r.photos} photo(s) associée(s)${r.logo ? ' + logo' : ''} depuis ${src.libelle}.${ignorees.length ? ` ${ignorees.length} fichier(s) sans élève correspondant.` : ''}`, 6000);
+    return { ...r, ignorees };
+  }
+  const associerImagesAuto = () => setTimeout(() => associerImages({ silencieux: true }).catch(() => {}), 1200);
+  async function lierDossierImages() {
+    if (!autoriser('eleves.modifier')) return;
+    if (!window.showDirectoryPicker) return toast('warning', 'Navigateur non compatible', 'Utilisez l\'application de bureau, Chrome ou Edge.');
+    try {
+      const h = await window.showDirectoryPicker({ id: 'gs-photos', mode: 'read' });
+      await DB.memoriserPoignee('photos', h);
+      toast('info', 'Dossier lié', `« ${h.name} » sera relu automatiquement à chaque démarrage.`);
+      await associerImages({ demander: true });
+    } catch (err) { if (err.name !== 'AbortError') toast('error', 'Dossier inaccessible', err.message); }
   }
 
   function removeStorageBanner() { document.getElementById('storage-banner')?.remove(); }
@@ -949,10 +1092,24 @@ const App = (() => {
   async function checkStorage() {
     let state = 'none';
     try { state = await DB.restoreFileHandle(); } catch (e) { console.warn('[GEST SCHOOL] stockage', e); }
+    associerImagesAuto();                                   // photos manquantes reprises depuis le dossier des images (portable ou lié)
+    if (state === 'conflit') {
+      removeStorageBanner();
+      const el = document.createElement('div');
+      el.id = 'storage-banner'; el.className = 'storage-banner';
+      el.innerHTML = `<i class="fas fa-triangle-exclamation"></i><span>Le fichier de données lié contient <strong>une autre base</strong> que ce poste : rien n'est enregistré dedans tant que vous n'avez pas choisi.</span>
+        ${DB.peut('sauvegardes.modifier') ? '<button class="btn btn-sm btn-primary" onclick="App.afficherConflitBase()"><i class="fas fa-code-compare"></i> Choisir la base</button>' : '<span style="font-size:.8rem">Contactez un administrateur.</span>'}`;
+      document.getElementById('page-content').before(el);
+      if (DB.peut('sauvegardes.modifier')) afficherConflitBase();
+      return;
+    }
     if (state === 'linked') {
       clearInterval(window._dbSyncInterval);
       window._dbSyncInterval = setInterval(() => { if (DB.pendingWrite) DB.syncToFile(); }, 30000);
-      removeStorageBanner(); updateYearUI(); if (state_module_is_dashboard()) renderDashboard(); return;
+      removeStorageBanner(); updateYearUI(); if (state_module_is_dashboard()) renderDashboard();
+      const err = DB.etatFichierLie?.().erreur;
+      if (err) toast('error', 'Fichier de données illisible', err + ' Il n\'est pas modifié : corrigez-le ou ouvrez une autre base (Administration → Sauvegardes).', 10000);
+      return;
     }
     if (sessionStorage.getItem('ibk_banner_closed')) return;
     const msg = state === 'unsupported'
@@ -1213,6 +1370,7 @@ const App = (() => {
     openModal, closeModal, confirmModal,
     toast, addNotification,
     updateYearUI, changerAnneeVue, filtrerMenu, lierBaseDeDonnees, checkStorage, removeStorageBanner,
+    creerFichierDonnees, ouvrirBaseExistante, afficherConflitBase, resoudreConflitBase, associerImages, lierDossierImages,
     appliquerCouleurs, variablesCouleurs, COULEURS_DEFAUT, autoriser, monCompte, enregistrerMonCompte,
     // Helpers exposés aux modules
     buildTable, buildTabs, paginate, buildPagination, libClasseSalle, optionsClasseSalle, lireClasseSalle, optionsSalles,

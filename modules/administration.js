@@ -612,8 +612,10 @@ const Administration = (() => {
     el.innerHTML = `
       <div class="alert alert-info" style="margin-bottom:1.25rem"><i class="fas fa-database"></i><div>
         <strong>Stockage des données</strong> — enregistrement <strong>automatique</strong> à chaque modification (navigateur + copie durable).
-        Fichier lié : ${info.lie ? `<strong>${App.esc(info.fichier)}</strong> <span class="badge badge-green">actif</span>` : '<strong>aucun</strong> <span class="badge badge-orange">à lier</span>'}
-        ${info.lie ? '' : ' <a href="#" onclick="App.lierBaseDeDonnees();return false" style="text-decoration:underline">Créer / lier le fichier de données</a>'}
+        Fichier lié : ${info.conflit ? `<strong>${App.esc(info.fichier)}</strong> <span class="badge badge-red">autre base — choix en attente</span> <a href="#" onclick="App.afficherConflitBase();return false" style="text-decoration:underline">Choisir</a>`
+          : info.lie ? `<strong>${App.esc(info.fichier)}</strong> <span class="badge badge-green">actif</span>${info.portable ? ` <span class="badge badge-blue">portable</span>` : ''}` : '<strong>aucun</strong> <span class="badge badge-orange">à lier</span>'}
+        ${info.lie || info.conflit ? '' : ' <a href="#" onclick="App.lierBaseDeDonnees();return false" style="text-decoration:underline">Créer / lier le fichier de données</a>'}
+        ${info.portable ? `<div style="font-size:.8rem;margin-top:.25rem">Mode portable : dossier <strong>${App.esc(info.dossier)}</strong> (base, photos/ et logo voyagent avec le programme).</div>` : ''}
         <div style="font-size:.8rem;margin-top:.25rem">La liaison est conservée après fermeture, redémarrage et réinitialisation. Une réinitialisation ne supprime jamais ce fichier ni les sauvegardes.</div></div></div>
       <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:1rem;margin-bottom:1.75rem;">
         <div class="card" style="text-align:center;border-color:var(--accent);">
@@ -627,6 +629,21 @@ const Administration = (() => {
           <h4 style="font-weight:700;margin-bottom:.5rem;">Export database.txt</h4>
           <p style="font-size:.82rem;color:var(--text-muted);margin-bottom:1rem;">Télécharger toutes les données</p>
           <button class="btn btn-success" onclick="DB.exportToTxt();App.toast('success','database.txt téléchargé','Toutes les données exportées.');"><i class="fas fa-download"></i> Télécharger database.txt</button>
+        </div>
+        <div class="card" style="text-align:center;">
+          <div style="font-size:2.5rem;color:#0891b2;margin-bottom:.75rem;"><i class="fas fa-folder-open"></i></div>
+          <h4 style="font-weight:700;margin-bottom:.5rem;">Ouvrir une autre base</h4>
+          <p style="font-size:.82rem;color:var(--text-muted);margin-bottom:1rem;">Clé USB, autre poste : lecture automatique de toutes les données, licences comprises</p>
+          <button class="btn btn-secondary" ${DB.peut('sauvegardes.modifier') ? '' : 'disabled'} onclick="App.ouvrirBaseExistante()"><i class="fas fa-file-import"></i> Ouvrir une base…</button>
+        </div>
+        <div class="card" style="text-align:center;">
+          <div style="font-size:2.5rem;color:#db2777;margin-bottom:.75rem;"><i class="fas fa-images"></i></div>
+          <h4 style="font-weight:700;margin-bottom:.5rem;">Photos de la machine</h4>
+          <p style="font-size:.82rem;color:var(--text-muted);margin-bottom:1rem;">Dossier de photos nommées par matricule (+ logo.png), relu à chaque démarrage</p>
+          <div style="display:flex;gap:.4rem;justify-content:center;flex-wrap:wrap">
+            ${info.portable ? '' : `<button class="btn btn-secondary" ${DB.peut('eleves.modifier') ? '' : 'disabled'} onclick="App.lierDossierImages()"><i class="fas fa-folder-plus"></i> Lier un dossier</button>`}
+            <button class="btn btn-secondary" ${DB.peut('eleves.modifier') ? '' : 'disabled'} onclick="App.associerImages({ demander: true })" title="Ajoute les photos manquantes"><i class="fas fa-rotate"></i> Actualiser</button>
+          </div>
         </div>
         ${peutR ? `
         <div class="card" style="text-align:center;border-color:var(--danger);">
